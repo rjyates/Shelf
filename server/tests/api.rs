@@ -1464,6 +1464,17 @@ async fn account_catalogue_progress_and_restart() {
 }
 
 #[tokio::test]
+async fn health_reports_ok_when_database_is_ready() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = shelf_server::app(temp.path().join("health.db")).unwrap();
+    let (status, body) = call(&app, "GET", "/api/v1/health", Value::Null, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["api_version"], 1);
+    assert!(body["version"].as_str().is_some_and(|v| !v.is_empty()));
+}
+
+#[tokio::test]
 async fn change_password_requires_current_and_accepts_new() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("change-password.db");

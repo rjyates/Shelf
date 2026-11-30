@@ -106,8 +106,22 @@ impl AppState {
     ) -> ApiResult<T> {
         let path = self.database.clone();
         tokio::task::spawn_blocking(move || {
-            let mut db = Connection::open(path)?;
-            configure_connection(&db)?;
+            // Post-recreate: large DBs can briefly busy/lock while WAL sidecars appear
+            // or resume_pending workers open writers — retry open, then run the action.
+            let mut attempt = 0u32;
+            let mut db = loop {
+                attempt += 1;
+                match Connection::open(&path).and_then(|db| {
+                    configure_connection(&db)?;
+                    Ok(db)
+                }) {
+                    Ok(db) => break db,
+                    Err(err) if attempt < 8 && sqlite_transient(&err) => {
+                        std::thread::sleep(Duration::from_millis(25 * u64::from(attempt)));
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            };
             action(&mut db)
         })
         .await
@@ -115,9 +129,23 @@ impl AppState {
     }
 }
 
+fn sqlite_transient(err: &rusqlite::Error) -> bool {
+    match err {
+        rusqlite::Error::SqliteFailure(code, _) => matches!(
+            code.code,
+            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+        ),
+        _ => false,
+    }
+}
+
 fn configure_connection(db: &Connection) -> rusqlite::Result<()> {
     // Large read-along imports can hold the write lock while hashing/spilling to disk.
     db.busy_timeout(std::time::Duration::from_secs(60))?;
+    // Re-assert WAL on every open so a wiped -wal/-shm after recreate does not leave
+    // the first writer on DELETE journal under concurrent request opens.
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "synchronous", "NORMAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     Ok(())
 }
@@ -485,6 +513,8 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
     let _ = koreader_sync::migrate(&db);
     let _ = kobo_sync::migrate(&db);
     let _ = opds::migrate(&db);
+    // Prove a writer can take the lock before we accept traffic (large DBs after recreate).
+    db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
     let state = AppState {
         data_dir: database
             .parent()
@@ -510,7 +540,7 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         .route("/ornaments/sprig-trail.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../../web/ornaments/sprig-trail.png").as_slice()) }))
         .route("/ornaments/swallow.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../../web/ornaments/swallow.png").as_slice()) }))
         .route("/icons.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../../web/icons.svg")) }))
-        .route("/api/v1/health", get(|| async { Json(serde_json::json!({"status":"ok", "api_version":1, "version":option_env!("SHELF_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))})) }))
+        .route("/api/v1/health", get(health))
         .route("/api/v1/setup", get(setup_status).post(setup))
         .route("/api/v1/login", post(login))
         .route("/api/v1/logout", post(logout))
@@ -884,6 +914,44 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         .with_state(state))
 }
 
+async fn health(State(state): State<AppState>) -> Response {
+    let path = state.database.clone();
+    let version = option_env!("SHELF_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let ready = tokio::task::spawn_blocking(move || {
+        let Ok(db) = Connection::open(path) else {
+            return false;
+        };
+        // Keep the probe under the image HEALTHCHECK timeout (10s).
+        if db.busy_timeout(Duration::from_secs(2)).is_err() {
+            return false;
+        }
+        db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    if ready {
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "ok",
+                "api_version": 1,
+                "version": version
+            })),
+        )
+            .into_response()
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "status": "starting",
+                "api_version": 1,
+                "version": version
+            })),
+        )
+            .into_response()
+    }
+}
+
 async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     state
         .db(|db| {
@@ -1011,30 +1079,90 @@ async fn login(
     if value.username.len() > 100 || value.password.len() > 1024 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid credentials."));
     }
-    state.db(move |db| {
-        let record: Option<(i64, String)> = db.query_row("SELECT id,password_hash FROM users WHERE username=?", [value.username.trim()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        // One Argon2 verify always: known user → stored hash; unknown → cached padding hash.
-        let (user_id, hash) = match &record {
-            Some((id, stored)) => (Some(*id), stored.as_str()),
-            None => (None, login_padding_hash()),
-        };
-        let parsed = PasswordHash::new(hash).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
-        if Argon2::default().verify_password(value.password.as_bytes(), &parsed).is_err() || user_id.is_none() {
-            return Err(ApiError(StatusCode::UNAUTHORIZED, "Username or password is incorrect."));
+    let username = value.username.trim().to_string();
+    let record: Option<(i64, String)> = state
+        .db({
+            let username = username.clone();
+            move |db| {
+                db.query_row(
+                    "SELECT id,password_hash FROM users WHERE username=?",
+                    [username],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(ApiError::from)
+            }
+        })
+        .await?;
+    // One Argon2 verify always — outside the DB connection so a slow verify
+    // does not hold SQLite open across large-library post-recreate contention.
+    let (user_id, hash) = match &record {
+        Some((id, stored)) => (Some(*id), stored.as_str()),
+        None => (None, login_padding_hash()),
+    };
+    let parsed = PasswordHash::new(hash)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
+    if Argon2::default()
+        .verify_password(value.password.as_bytes(), &parsed)
+        .is_err()
+        || user_id.is_none()
+    {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Username or password is incorrect.",
+        ));
+    }
+    let user_id = user_id.unwrap();
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token_digest = token_hash(&token);
+    let mut last_err = None;
+    for attempt in 0..5u32 {
+        match state
+            .db({
+                let token_digest = token_digest.clone();
+                move |db| {
+                    db.execute("DELETE FROM sessions WHERE expires_at <= unixepoch()", [])?;
+                    db.execute(
+                        "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,unixepoch()+?)",
+                        params![token_digest, user_id, SESSION_IDLE_SECS],
+                    )?;
+                    Ok(())
+                }
+            })
+            .await
+        {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(err) if attempt < 4 => {
+                tokio::time::sleep(Duration::from_millis(40 * u64::from(attempt + 1))).await;
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
         }
-        let mut bytes = [0u8; 32]; OsRng.fill_bytes(&mut bytes);
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        db.execute("DELETE FROM sessions WHERE expires_at <= unixepoch()", [])?;
-        db.execute(
-            "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,unixepoch()+?)",
-            params![token_hash(&token), user_id.unwrap(), SESSION_IDLE_SECS],
-        )?;
-        let secure = if std::env::var("SHELF_SECURE_COOKIE").as_deref() == Ok("true") { "; Secure" } else { "" };
-        let cookie = format!(
-            "shelf_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}{secure}"
-        );
-        Ok(([(header::SET_COOKIE, cookie), (header::CACHE_CONTROL, "no-store".into())], Json(serde_json::json!({"token":token}))).into_response())
-    }).await
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+    let secure = if std::env::var("SHELF_SECURE_COOKIE").as_deref() == Ok("true") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "shelf_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}{secure}"
+    );
+    Ok((
+        [
+            (header::SET_COOKIE, cookie),
+            (header::CACHE_CONTROL, "no-store".into()),
+        ],
+        Json(serde_json::json!({"token": token})),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
