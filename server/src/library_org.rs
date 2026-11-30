@@ -549,10 +549,7 @@ fn collect_scan_files(root: &FsPath, cap: usize) -> Vec<std::path::PathBuf> {
     out
 }
 
-fn canonicalize_allowed_scan_path(
-    requested: &str,
-    allowed: &[String],
-) -> ApiResult<PathBuf> {
+fn canonicalize_allowed_scan_path(requested: &str, allowed: &[String]) -> ApiResult<PathBuf> {
     let requested_path = FsPath::new(requested);
     // Reject relative escape components before canonicalize.
     if requested_path
@@ -594,12 +591,7 @@ struct ScanAccum {
 }
 
 /// Ingest one library root (split audiolist bundles, then leftover files).
-async fn scan_one_library_root(
-    state: &AppState,
-    user: i64,
-    canon: &FsPath,
-    accum: &mut ScanAccum,
-) {
+async fn scan_one_library_root(state: &AppState, user: i64, canon: &FsPath, accum: &mut ScanAccum) {
     // Group split audiobooks (M3U / NN (N) parts) before per-file ingest so each
     // track is not imported as its own book.
     let bundles = audiolist::discover_in_tree(canon, SCAN_FILE_CAP);
