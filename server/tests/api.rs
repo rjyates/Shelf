@@ -2180,6 +2180,73 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
 }
 
 #[tokio::test]
+async fn library_scan_groups_bindery_part_nn() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("libroot");
+    let book_dir = root.join("Edgedancer");
+    std::fs::create_dir_all(&book_dir).unwrap();
+    let mp3 = {
+        let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+        b.extend(std::iter::repeat_n(0u8, 64));
+        b
+    };
+    for i in 1..=3 {
+        std::fs::write(
+            book_dir.join(format!("Edgedancer - Brandon Sanderson - Part {i:02}.mp3")),
+            &mp3,
+        )
+        .unwrap();
+    }
+    let _roots = lock_library_roots(&root).await;
+    let app = shelf_server::app(temp.path().join("scan-part-nn.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, first) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({"root": root.to_str().unwrap()}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["imported"], 1, "{first}");
+    assert!(first["failed"].as_array().unwrap().is_empty(), "{first}");
+    let books = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    let audio: Vec<_> = books
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["format"] == "audiolist")
+        .collect();
+    assert_eq!(audio.len(), 1, "{books}");
+    let id = audio[0]["id"].as_i64().unwrap();
+    let manifest = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{id}/manifest"),
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(
+        manifest["assets"].as_array().unwrap().len(),
+        3,
+        "{manifest}"
+    );
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
 async fn authenticated_requests_slide_session_idle_window() {
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
