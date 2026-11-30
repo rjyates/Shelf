@@ -183,8 +183,9 @@ jobs:
           if [ -n "${SHELF_UPLOAD_KEYSTORE_BASE64:-}" ]; then
             echo "$SHELF_UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/shelf-upload.jks"
             echo "SHELF_UPLOAD_STORE_FILE=$RUNNER_TEMP/shelf-upload.jks" >> "$GITHUB_ENV"
+            echo "Using stable SHELF_UPLOAD_* keystore for release APK signing."
           else
-            echo "No SHELF_UPLOAD_KEYSTORE_BASE64 secret; APK will use debug signing."
+            echo "::warning::No SHELF_UPLOAD_KEYSTORE_BASE64 secret; APK will use ephemeral debug signing (in-app updates cannot overwrite across runners)."
           fi
       - name: Let Flutter Gradle resolve Kotlin from Maven Central
         run: |

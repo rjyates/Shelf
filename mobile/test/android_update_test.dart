@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shelf_mobile/android_update.dart';
 
@@ -70,5 +74,35 @@ abc123 other.bin
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     );
     expect(sha256ForApk('nope'), isNull);
+  });
+
+  test('formatUpdateFailure maps timeout, permission, and signature cases', () {
+    expect(formatUpdateFailure(TimeoutException('x')), contains('Timed out'));
+    expect(
+      formatUpdateFailure(const SocketException('Failed host lookup')),
+      contains('Could not reach GitHub'),
+    );
+    expect(
+      formatUpdateFailure(
+        PlatformException(
+          code: 'need_permission',
+          message: 'Allow Shelf to install updates, then try again.',
+        ),
+      ),
+      contains('Allow Shelf to install updates'),
+    );
+    expect(
+      formatUpdateFailure(
+        PlatformException(
+          code: 'install_failed',
+          message: 'INSTALL_FAILED_UPDATE_INCOMPATIBLE signatures do not match',
+        ),
+      ),
+      contains('Uninstall Shelf once'),
+    );
+    expect(
+      formatUpdateFailure(StateError('certificates do not match')),
+      contains('Uninstall Shelf once'),
+    );
   });
 }
