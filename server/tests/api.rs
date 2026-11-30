@@ -6,6 +6,15 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// `SHELF_LIBRARY_ROOTS` is process-wide — unique temp paths alone do not
+/// prevent parallel scan tests from overwriting each other.
+async fn lock_library_roots(root: &std::path::Path) -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let guard = LOCK.lock().await;
+    std::env::set_var("SHELF_LIBRARY_ROOTS", root);
+    guard
+}
+
 fn sample_epub_with_media_overlay() -> Vec<u8> {
     use std::io::{Cursor, Write};
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1927,8 +1936,7 @@ async fn library_scan_imports_then_duplicates() {
     let root = temp.path().join("libroot");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("sample.epub"), sample_epub(false)).unwrap();
-    // Process-wide env; unique root path avoids colliding with parallel tests.
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root.to_str().unwrap());
+    let _roots = lock_library_roots(&root).await;
     let app = shelf_server::app(temp.path().join("scan.db")).unwrap();
     let credentials = json!({"username":"reader","password":"test-password-long-enough"});
     call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
@@ -1971,6 +1979,7 @@ async fn library_scan_imports_then_duplicates() {
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["imported"], 0);
     assert_eq!(second["duplicates"], 1);
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
 }
 
 #[tokio::test]
@@ -2007,7 +2016,7 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
     )
     .unwrap();
     std::fs::write(root.join("sample.epub"), sample_epub(false)).unwrap();
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root.to_str().unwrap());
+    let _roots = lock_library_roots(&root).await;
     let app = shelf_server::app(temp.path().join("scan-m3u.db")).unwrap();
     let credentials = json!({"username":"reader","password":"test-password-long-enough"});
     call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
@@ -2055,6 +2064,7 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
         3,
         "{manifest}"
     );
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
 }
 
 #[tokio::test]
