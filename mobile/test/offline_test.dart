@@ -50,6 +50,25 @@ void main() {
     expect(EpubStore.extensionFor(format: 'opus'), 'opus');
     expect(EpubStore.extensionFor(format: 'flac'), 'flac');
     expect(EpubStore.extensionFor(format: 'audiozip'), 'zip');
+    expect(EpubStore.extensionFor(format: 'audiolist'), 'json');
+  });
+
+  test('audiolist track cache marks complete and removes by digest', () async {
+    final store = EpubStore(temp);
+    const digest =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    expect(await store.hasAudiolist(4, digest: digest), isFalse);
+    final track = store.audiolistTrackFile(4, '0', 'mp3', digest: digest);
+    await track.parent.create(recursive: true);
+    await track.writeAsBytes([1, 2, 3], flush: true);
+    await store.markAudiolistComplete(4, digest: digest);
+    expect(await store.hasAudiolist(4, digest: digest), isTrue);
+    expect(
+      await store.audiolistTrackForAsset(4, '0', digest: digest),
+      isNotNull,
+    );
+    await store.removeAudiolist(4, digest: digest);
+    expect(await store.hasAudiolist(4, digest: digest), isFalse);
   });
 
   test('digest keys prevent stale bytes when a book id is reused', () async {

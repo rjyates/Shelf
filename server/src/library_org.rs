@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::Value;
-use std::path::{Component, Path as FsPath};
+use std::collections::HashSet;
+use std::path::{Component, Path as FsPath, PathBuf};
 
 const SCAN_FILE_CAP: usize = 500;
 const SCAN_EXTENSIONS: &[&str] = &[
@@ -596,6 +597,14 @@ pub(super) async fn library_scan(
             "Scan path is outside the allowed library roots.",
         ));
     }
+    // Group split audiobooks (M3U / NN (N) parts) before per-file ingest so each
+    // track is not imported as its own book.
+    let bundles = audiolist::discover_in_tree(&canon, SCAN_FILE_CAP);
+    let mut consumed: HashSet<PathBuf> = HashSet::new();
+    for (_, _, _, paths) in &bundles {
+        consumed.extend(paths.iter().cloned());
+    }
+
     let files = collect_scan_files(&canon, SCAN_FILE_CAP);
     let data_dir = state.data_dir.clone();
     let mut scanned = 0u64;
@@ -603,7 +612,31 @@ pub(super) async fn library_scan(
     let mut duplicates = 0u64;
     let mut failed = Vec::new();
     let mut convert_ids = Vec::new();
+
+    for (doc, title, author, _) in bundles {
+        scanned += 1;
+        let label = format!("{title} ({author})");
+        let data_dir = data_dir.clone();
+        match state
+            .db(move |db| audiolist::ingest(db, user, &doc, &title, &author, &data_dir))
+            .await
+        {
+            Ok((_, true)) => duplicates += 1,
+            Ok((_, false)) => imported += 1,
+            Err(ApiError(_, msg)) => {
+                failed.push(serde_json::json!({
+                    "path": label,
+                    "error": msg
+                }));
+            }
+        }
+    }
+
     for path in files {
+        let path_canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if consumed.contains(&path_canon) {
+            continue;
+        }
         scanned += 1;
         let path_str = path.to_string_lossy().into_owned();
         let bytes = match std::fs::read(&path) {

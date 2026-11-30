@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -824,6 +825,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final saved = <int>{};
     for (final book in books) {
       if (!book.opensInReader && !book.opensAsAudiobook) continue;
+      if (book.format == 'audiolist') {
+        if (await store.hasAudiolist(book.id, digest: book.digest)) {
+          saved.add(book.id);
+        }
+        continue;
+      }
       final ext = EpubStore.extensionFor(
         isPdf: book.isPdf,
         isCbz: book.isCbz,
@@ -1182,7 +1189,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final ext = _localExtension(book);
     if (store == null || ext == null) return;
     try {
-      await store.remove(book.id, extension: ext, digest: book.digest);
+      if (book.format == 'audiolist') {
+        await store.removeAudiolist(book.id, digest: book.digest);
+      } else {
+        await store.remove(book.id, extension: ext, digest: book.digest);
+      }
       if (mounted) {
         setState(() => _savedOffline.remove(book.id));
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1460,6 +1471,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onTap: () => Navigator.pop(context, 'merge'),
               ),
             ],
+            if (book.opensAsAudiobook && !hasLocal) ...[
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Download for offline'),
+                subtitle: const Text(
+                  'Save tracks on this device; Listen can stream without this',
+                ),
+                onTap: () => Navigator.pop(context, 'download-offline'),
+              ),
+            ],
             if (hasLocal) ...[
               const SizedBox(height: 8),
               ListTile(
@@ -1546,6 +1568,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       return;
     }
+    if (action == 'download-offline') {
+      await _downloadAudiobookOffline(book);
+      return;
+    }
     if (action == 'remove-local') {
       await _removeLocalCopy(book);
       return;
@@ -1624,6 +1650,141 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _downloadAudiobookOffline(Book book) async {
+    if (!book.opensAsAudiobook) return;
+    if (_openingBookId != null) return;
+    final epubs = widget.epubs;
+    if (epubs == null) return;
+    final online = canReachShelfServer(
+      await Connectivity().checkConnectivity(),
+      widget.api.base,
+    );
+    if (!online) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Connect to download for offline play.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    _openingProgress.value = const _OpenProgress(
+      label: 'Downloading…',
+      downloading: true,
+    );
+    setState(() => _openingBookId = book.id);
+    var prepareDialogOpen = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) {
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              content: ValueListenableBuilder<_OpenProgress>(
+                valueListenable: _openingProgress,
+                builder: (_, progress, _) => _OpenProgressBody(progress),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    void closePrepareDialog() {
+      if (!prepareDialogOpen || !mounted) return;
+      prepareDialogOpen = false;
+      final nav = Navigator.of(context, rootNavigator: true);
+      if (nav.canPop()) nav.pop();
+    }
+
+    try {
+      if (book.format == 'audiolist') {
+        final manifest = await widget.api.audiobookManifest(book.id);
+        final assets =
+            (manifest['assets'] as List?)
+                ?.whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList() ??
+            const <Map<String, dynamic>>[];
+        if (assets.isEmpty) {
+          throw ShelfException('This audiobook has no playable tracks.');
+        }
+        final dir = epubs.audiolistDir(book.id, digest: book.digest);
+        await dir.create(recursive: true);
+        await File('${dir.path}/manifest.json')
+            .writeAsString(jsonEncode(manifest), flush: true);
+        for (var i = 0; i < assets.length; i++) {
+          final asset = assets[i];
+          final assetId = asset['assetId']?.toString() ?? '$i';
+          final format = asset['format']?.toString() ?? 'mp3';
+          final dest = epubs.audiolistTrackFile(
+            book.id,
+            assetId,
+            format,
+            digest: book.digest,
+          );
+          _openingProgress.value = _OpenProgress(
+            label: 'Track ${i + 1} of ${assets.length}…',
+            downloading: true,
+          );
+          await widget.api.downloadAudiobookAssetToFile(
+            book.id,
+            assetId,
+            dest,
+            onProgress: (received, total) {
+              _openingProgress.value = _OpenProgress(
+                label:
+                    'Track ${i + 1} of ${assets.length} · ${formatDownloadProgress(received, total)}',
+                downloading: true,
+                received: received,
+                total: total,
+              );
+            },
+          );
+        }
+        await epubs.markAudiolistComplete(book.id, digest: book.digest);
+      } else {
+        final ext = _localExtension(book)!;
+        await epubs.saveViaDownload(
+          book.id,
+          (dest) => widget.api.downloadBookToFile(
+            book.id,
+            dest,
+            onProgress: (received, total) {
+              _openingProgress.value = _OpenProgress(
+                label: formatDownloadProgress(received, total),
+                downloading: true,
+                received: received,
+                total: total,
+              );
+            },
+          ),
+          extension: ext,
+          digest: book.digest,
+        );
+      }
+      closePrepareDialog();
+      if (mounted) {
+        setState(() => _savedOffline.add(book.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Saved for offline listening.')),
+        );
+      }
+    } catch (error) {
+      closePrepareDialog();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _openingBookId = null);
+    }
+  }
+
   Future<void> _listen(Book book) async {
     if (!book.opensAsAudiobook) return;
     if (_openingBookId != null) return;
@@ -1662,72 +1823,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await Connectivity().checkConnectivity(),
         widget.api.base,
       );
-      final ext = _localExtension(book)!;
-      var cached = await epubs.has(
-        book.id,
-        extension: ext,
-        digest: book.digest,
-      );
-      if (!cached) {
-        if (!online) {
-          closePrepareDialog();
-          if (mounted) {
-            setState(() => _openingBookId = null);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Save offline first to listen without a connection.',
-                ),
-              ),
-            );
-          }
-          return;
-        }
-        _openingProgress.value = const _OpenProgress(
-          label: 'Downloading…',
-          downloading: true,
-        );
-        try {
-          await epubs.saveViaDownload(
-            book.id,
-            (dest) => widget.api.downloadBookToFile(
+      final isList = book.format == 'audiolist';
+      final cached = isList
+          ? await epubs.hasAudiolist(book.id, digest: book.digest)
+          : await epubs.has(
               book.id,
-              dest,
-              onProgress: (received, total) {
-                _openingProgress.value = _OpenProgress(
-                  label: formatDownloadProgress(received, total),
-                  downloading: true,
-                  received: received,
-                  total: total,
-                );
-              },
-            ),
-            extension: ext,
-            digest: book.digest,
-          );
-          cached = true;
-          if (mounted) setState(() => _savedOffline.add(book.id));
-        } catch (error) {
-          closePrepareDialog();
-          if (mounted) {
-            setState(() => _openingBookId = null);
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(error.toString())));
-          }
-          return;
-        }
-      }
-      if (!mounted || !cached) {
+              extension: _localExtension(book)!,
+              digest: book.digest,
+            );
+      if (!cached && !online) {
         closePrepareDialog();
-        if (mounted) setState(() => _openingBookId = null);
+        if (mounted) {
+          setState(() => _openingBookId = null);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Download for offline first, or connect to stream.',
+              ),
+            ),
+          );
+        }
         return;
       }
       closePrepareDialog();
-      final local = epubs.fileFor(book.id, extension: ext, digest: book.digest);
+      if (!mounted) return;
+      final local = (!isList && cached)
+          ? epubs.fileFor(
+              book.id,
+              extension: _localExtension(book)!,
+              digest: book.digest,
+            )
+          : null;
+      final tracksDir = (isList && cached)
+          ? epubs.audiolistDir(book.id, digest: book.digest)
+          : null;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              AudiobookScreen(api: widget.api, book: book, localFile: local),
+          builder: (_) => AudiobookScreen(
+            api: widget.api,
+            book: book,
+            localFile: local,
+            localTracksDir: tracksDir,
+          ),
         ),
       );
       await _refresh();
@@ -2303,7 +2440,8 @@ class _BookTile extends StatelessWidget {
       'opus' ||
       'ogg' ||
       'flac' ||
-      'audiozip' => 'Audiobook',
+      'audiozip' ||
+      'audiolist' => 'Audiobook',
       'epub' => 'EPUB',
       _ =>
         book.isPdf
@@ -2473,9 +2611,9 @@ class _LocalCopyIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = downloaded
-        ? 'Downloaded on this device'
+        ? 'Downloaded to this device'
         : forAudiobook
-        ? 'Not downloaded — Listen will download it'
+        ? 'Not downloaded — Listen streams; Manage to save offline'
         : 'Not downloaded — Read book will download it';
     return Semantics(
       label: label,

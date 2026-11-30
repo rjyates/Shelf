@@ -11,12 +11,15 @@ const MANIFEST_VERSION: u32 = 2;
 pub(crate) fn is_audio_format(format: &str) -> bool {
     matches!(
         format,
-        "mp3" | "m4b" | "opus" | "ogg" | "flac" | "audiozip" | "aax"
+        "mp3" | "m4b" | "opus" | "ogg" | "flac" | "audiozip" | "audiolist" | "aax"
     )
 }
 
 pub(crate) fn is_playable_audio_format(format: &str) -> bool {
-    matches!(format, "mp3" | "m4b" | "opus" | "ogg" | "flac" | "audiozip")
+    matches!(
+        format,
+        "mp3" | "m4b" | "opus" | "ogg" | "flac" | "audiozip" | "audiolist"
+    )
 }
 
 fn audio_ext(path: &str) -> Option<&'static str> {
@@ -170,6 +173,12 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
     } = meta;
     let tracks: Vec<(String, String, u64)> = if format == "audiozip" {
         audio_zip_track_names(bytes)?
+    } else if format == "audiolist" {
+        let doc = crate::audiolist::parse_doc(bytes)?;
+        doc.tracks
+            .iter()
+            .map(|t| (t.file.clone(), t.format.clone(), t.size_bytes))
+            .collect()
     } else {
         vec![(
             format!("{title}.{format}"),
@@ -194,7 +203,7 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
         .map(audio_meta::chapters_from_json)
         .unwrap_or_default();
     let mut chapters = Vec::new();
-    if format != "audiozip" && !marks.is_empty() {
+    if format != "audiozip" && format != "audiolist" && !marks.is_empty() {
         // Embedded M4B/MP4 chapter atoms — one asset, many seek points.
         for (sequence, mark) in marks.into_iter().enumerate() {
             chapters.push(serde_json::json!({
@@ -208,14 +217,28 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
             }));
         }
     } else {
+        let list_titles: Option<Vec<Option<String>>> = if format == "audiolist" {
+            crate::audiolist::parse_doc(bytes)
+                .ok()
+                .map(|d| d.tracks.into_iter().map(|t| t.title).collect())
+        } else {
+            None
+        };
         for (sequence, (name, _track_format, _size)) in tracks.into_iter().enumerate() {
             let asset_id = sequence.to_string();
-            let chapter_title = if format.as_str() == "audiozip" {
-                std::path::Path::new(&name)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&name)
-                    .replace('_', " ")
+            let chapter_title = if format.as_str() == "audiozip" || format.as_str() == "audiolist" {
+                list_titles
+                    .as_ref()
+                    .and_then(|t| t.get(sequence))
+                    .and_then(|t| t.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(&name)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&name)
+                            .replace('_', " ")
+                    })
             } else {
                 title.clone()
             };
@@ -314,6 +337,12 @@ pub(super) async fn asset_content(
             "Audiobook asset not found.",
         ))?;
         (read_zip_member(&bytes, &name)?, fmt)
+    } else if format == "audiolist" {
+        let doc = crate::audiolist::parse_doc(&bytes)?;
+        let (path, fmt) = crate::audiolist::track_path(&doc, sequence)?;
+        let track_bytes = std::fs::read(&path)
+            .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Audiobook track file is missing."))?;
+        (track_bytes, fmt)
     } else if sequence == 0 {
         (bytes, format)
     } else {

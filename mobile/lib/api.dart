@@ -132,7 +132,8 @@ class Book {
         format == 'opus' ||
         format == 'ogg' ||
         format == 'flac' ||
-        format == 'audiozip';
+        format == 'audiozip' ||
+        format == 'audiolist';
     // PDF/comics/audio are imported like EPUB (null page count + %). CBR/CB7/DjVu arrive as ZIP-backed comics.
     final imported = epub || format == 'pdf' || comic || audio;
     final percentage = json['percentage'];
@@ -242,7 +243,8 @@ class Book {
       format == 'opus' ||
       format == 'ogg' ||
       format == 'flac' ||
-      format == 'audiozip';
+      format == 'audiozip' ||
+      format == 'audiolist';
 
   bool get isImported => isEpub || isPdf || isCbz || isAudio;
 
@@ -1320,6 +1322,20 @@ class ShelfApi {
     }
   }
 
+  /// Stream one audiobook asset (track) to [dest].
+  Future<void> downloadAudiobookAssetToFile(
+    int bookId,
+    String assetId,
+    File dest, {
+    void Function(int received, int? total)? onProgress,
+  }) => _downloadAuthenticatedToFile(
+    base.resolve('/api/v1/audiobooks/$bookId/assets/$assetId/content'),
+    dest,
+    onProgress: onProgress,
+    notFoundMessage: 'Track not found.',
+    failMessage: 'Could not download this track.',
+  );
+
   /// Stream an authenticated book file to [dest] (avoids buffering multi‑GB EPUBs in RAM).
   ///
   /// [onProgress] receives bytes written so far and Content-Length when the server sent one.
@@ -1327,15 +1343,27 @@ class ShelfApi {
     int bookId,
     File dest, {
     void Function(int received, int? total)? onProgress,
+  }) => _downloadAuthenticatedToFile(
+    base.resolve('/api/v1/books/$bookId/file'),
+    dest,
+    onProgress: onProgress,
+    notFoundMessage: 'Book not found.',
+    failMessage: 'Could not download this book file.',
+  );
+
+  Future<void> _downloadAuthenticatedToFile(
+    Uri url,
+    File dest, {
+    void Function(int received, int? total)? onProgress,
+    required String notFoundMessage,
+    required String failMessage,
   }) async {
     IOSink? sink;
     try {
       await dest.parent.create(recursive: true);
       final temp = File('${dest.path}.partial');
       sink = temp.openWrite();
-      final request = await _client.getUrl(
-        base.resolve('/api/v1/books/$bookId/file'),
-      );
+      final request = await _client.getUrl(url);
       request.followRedirects = false;
       request.persistentConnection = false;
       if (_token != null) {
@@ -1353,9 +1381,7 @@ class ShelfApi {
       if (response.statusCode >= 400) {
         await response.drain<void>();
         throw ShelfException(
-          response.statusCode == 404
-              ? 'Book not found.'
-              : 'Could not download this book file.',
+          response.statusCode == 404 ? notFoundMessage : failMessage,
           statusCode: response.statusCode,
         );
       }
@@ -1382,7 +1408,7 @@ class ShelfApi {
       sink = null;
       if (wrote < 1) {
         await temp.delete().catchError((_) => temp);
-        throw ShelfException('Could not download this book file.');
+        throw ShelfException(failMessage);
       }
       report(force: true);
       if (await dest.exists()) await dest.delete();

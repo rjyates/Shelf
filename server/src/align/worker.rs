@@ -501,6 +501,17 @@ fn materialize_audio(
         }
         return Ok(paths);
     }
+    if format == "audiolist" {
+        let doc = crate::audiolist::parse_doc(bytes).map_err(|e| e.1.to_string())?;
+        let mut paths = Vec::new();
+        for track in &doc.tracks {
+            let src = FsPath::new(&doc.base).join(&track.file);
+            let dest = work_dir.join(&track.file);
+            std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+            paths.push(dest);
+        }
+        return Ok(paths);
+    }
     let dest = work_dir.join(format!("narration.{format}"));
     std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
     Ok(vec![dest])

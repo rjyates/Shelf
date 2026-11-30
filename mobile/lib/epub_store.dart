@@ -21,6 +21,8 @@ class EpubStore {
         return format!;
       case 'audiozip':
         return 'zip';
+      case 'audiolist':
+        return 'json';
       case 'pdf':
         return 'pdf';
       case 'cbz':
@@ -88,6 +90,9 @@ class EpubStore {
     String extension = 'epub',
     String? digest,
   }) async {
+    if (extension == 'json') {
+      await removeAudiolist(bookId, digest: digest);
+    }
     if (digest != null && digest.isNotEmpty) {
       await _purgeStale(bookId, extension: extension, keepDigest: '');
       return;
@@ -119,5 +124,100 @@ class EpubStore {
       if (mid.isEmpty || mid == keepDigest) continue;
       await entity.delete();
     }
+  }
+
+  /// Per-track cache for split-folder `audiolist` books.
+  Directory audiolistDir(int bookId, {String? digest}) {
+    final name = (digest != null && digest.isNotEmpty)
+        ? '$bookId-$digest'
+        : '$bookId';
+    return Directory('${_dir.path}/audiolist/$name');
+  }
+
+  File audiolistCompleteMarker(int bookId, {String? digest}) =>
+      File('${audiolistDir(bookId, digest: digest).path}/.complete');
+
+  Future<bool> hasAudiolist(int bookId, {String? digest}) =>
+      audiolistCompleteMarker(bookId, digest: digest).exists();
+
+  File audiolistTrackFile(
+    int bookId,
+    String assetId,
+    String format, {
+    String? digest,
+  }) {
+    final ext = format.isEmpty ? 'mp3' : format;
+    return File('${audiolistDir(bookId, digest: digest).path}/$assetId.$ext');
+  }
+
+  /// Resolve a cached track by asset id (any extension).
+  Future<File?> audiolistTrackForAsset(
+    int bookId,
+    String assetId, {
+    String? digest,
+  }) async {
+    final dir = audiolistDir(bookId, digest: digest);
+    if (!await dir.exists()) return null;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = _entryName(entity.path);
+      if (name.startsWith('$assetId.')) return entity;
+    }
+    return null;
+  }
+
+  Future<void> markAudiolistComplete(int bookId, {String? digest}) async {
+    final dir = audiolistDir(bookId, digest: digest);
+    await dir.create(recursive: true);
+    if (digest != null && digest.isNotEmpty) {
+      await _purgeStaleAudiolist(bookId, keepDigest: digest);
+    }
+    await audiolistCompleteMarker(
+      bookId,
+      digest: digest,
+    ).writeAsString('1', flush: true);
+  }
+
+  Future<void> removeAudiolist(int bookId, {String? digest}) async {
+    final dir = audiolistDir(bookId, digest: digest);
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    // Also drop the undigested legacy folder when clearing a digest key.
+    if (digest != null && digest.isNotEmpty) {
+      final legacy = audiolistDir(bookId);
+      if (await legacy.exists()) {
+        await legacy.delete(recursive: true);
+      }
+    }
+  }
+
+  Future<void> _purgeStaleAudiolist(
+    int bookId, {
+    required String keepDigest,
+  }) async {
+    final root = Directory('${_dir.path}/audiolist');
+    if (!await root.exists()) return;
+    final legacy = Directory('${root.path}/$bookId');
+    if (await legacy.exists()) {
+      await legacy.delete(recursive: true);
+    }
+    final prefix = '$bookId-';
+    await for (final entity in root.list()) {
+      if (entity is! Directory) continue;
+      final name = _entryName(entity.path);
+      if (!name.startsWith(prefix)) continue;
+      final mid = name.substring(prefix.length);
+      if (mid.isEmpty || mid == keepDigest) continue;
+      await entity.delete(recursive: true);
+    }
+  }
+
+  static String _entryName(String path) {
+    final normalized = path.endsWith('/') || path.endsWith(r'\')
+        ? path.substring(0, path.length - 1)
+        : path;
+    final i = normalized.lastIndexOf(Platform.pathSeparator);
+    return i < 0 ? normalized : normalized.substring(i + 1);
   }
 }
