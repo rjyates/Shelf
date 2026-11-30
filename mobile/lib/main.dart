@@ -5,10 +5,8 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'android_update.dart';
 import 'api.dart';
 import 'audiobook_screen.dart';
 import 'companion.dart';
@@ -16,7 +14,7 @@ import 'connectivity.dart';
 import 'display_profile.dart';
 import 'eink_reader.dart';
 import 'epub_store.dart';
-import 'screensaver_prefs.dart';
+import 'settings_screen.dart';
 import 'session_store.dart';
 import 'sync_outbox.dart';
 
@@ -295,172 +293,38 @@ Future<void> showDisplayProfilePicker({
   required BuildContext context,
   required DisplayProfile current,
   required Future<void> Function(DisplayProfile profile) onChosen,
-}) => showShelfSettings(context: context, current: current, onChosen: onChosen);
+  ShelfApi? api,
+  Future<void> Function()? onSignOut,
+  Future<void> Function()? onScanLibrary,
+  Future<void> Function()? onSyncMetadata,
+}) => openSettingsScreen(
+  context: context,
+  current: current,
+  onChosen: onChosen,
+  api: api,
+  onSignOut: onSignOut,
+  onScanLibrary: onScanLibrary,
+  onSyncMetadata: onSyncMetadata,
+);
 
+/// Kept for call sites; opens the Settings page.
 Future<void> showShelfSettings({
   required BuildContext context,
   required DisplayProfile current,
   required Future<void> Function(DisplayProfile profile) onChosen,
-}) async {
-  var idleMinutes = await loadScreensaverIdleMinutes();
-  var profile = current;
-  if (!context.mounted) return;
-  await showDialog<void>(
-    context: context,
-    builder: (context) {
-      return StatefulBuilder(
-        builder: (context, setLocal) {
-          return AlertDialog(
-            title: const Text('Settings'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('E-ink display'),
-                    subtitle: const Text(
-                      'Turns motion off for clearer refreshes.',
-                    ),
-                    value: profile == DisplayProfile.eink,
-                    activeThumbColor: paper,
-                    activeTrackColor: ink,
-                    inactiveThumbColor: ink,
-                    inactiveTrackColor: paper,
-                    trackOutlineColor: const WidgetStatePropertyAll(ink),
-                    onChanged: (eink) async {
-                      final next = eink
-                          ? DisplayProfile.eink
-                          : DisplayProfile.lcd;
-                      await onChosen(next);
-                      profile = next;
-                      if (context.mounted) setLocal(() {});
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Cover screensaver',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Idle time in the reader before the book cover appears.',
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int>(
-                    initialValue: idleMinutes,
-                    decoration: const InputDecoration(labelText: 'Timeout'),
-                    items: [
-                      for (final minutes in screensaverIdleChoices)
-                        DropdownMenuItem(
-                          value: minutes,
-                          child: Text(screensaverIdleLabel(minutes)),
-                        ),
-                    ],
-                    onChanged: (minutes) async {
-                      if (minutes == null) return;
-                      await saveScreensaverIdleMinutes(minutes);
-                      idleMinutes = minutes;
-                      setLocal(() {});
-                    },
-                  ),
-                  if (Platform.isAndroid) ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      'App updates',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Checks GitHub Releases for a newer mobile-v APK.',
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: () async {
-                        Navigator.pop(context);
-                        await runAndroidUpdateCheck(context);
-                      },
-                      child: const Text('Check for updates'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Done'),
-              ),
-            ],
-          );
-        },
-      );
-    },
-  );
-}
-
-Future<void> runAndroidUpdateCheck(BuildContext context) async {
-  if (!Platform.isAndroid) return;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final checker = AndroidUpdateChecker();
-  try {
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('Checking for updates…')),
-    );
-    final installed = await checker.installedVersion();
-    final latest = await checker.fetchLatest();
-    if (!context.mounted) return;
-    if (latest == null) {
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('No mobile release found on GitHub.')),
-      );
-      return;
-    }
-    final current = installed?.versionName ?? '';
-    if (current.isNotEmpty && !isNewerSemver(latest.version, current)) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('You are on the latest version ($current).')),
-      );
-      return;
-    }
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Update to ${latest.version}?'),
-        content: Text(
-          current.isEmpty
-              ? 'Download and install ${latest.tag} from GitHub Releases.'
-              : 'Installed $current → ${latest.version}. Shelf downloads the APK, verifies the checksum when present, then opens the system installer.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Not now'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Download'),
-          ),
-        ],
-      ),
-    );
-    if (go != true || !context.mounted) return;
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('Downloading update…')),
-    );
-    final apk = await checker.downloadApk(latest);
-    await checker.installApk(apk);
-  } catch (error) {
-    if (!context.mounted) return;
-    final message = error is PlatformException
-        ? (error.message ?? error.code)
-        : error.toString();
-    messenger?.showSnackBar(SnackBar(content: Text('Update failed: $message')));
-  } finally {
-    checker.close();
-  }
-}
+  ShelfApi? api,
+  Future<void> Function()? onSignOut,
+  Future<void> Function()? onScanLibrary,
+  Future<void> Function()? onSyncMetadata,
+}) => openSettingsScreen(
+  context: context,
+  current: current,
+  onChosen: onChosen,
+  api: api,
+  onSignOut: onSignOut,
+  onScanLibrary: onScanLibrary,
+  onSyncMetadata: onSyncMetadata,
+);
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
@@ -865,17 +729,32 @@ class LibraryScreen extends StatefulWidget {
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
+enum _BrowseTab { all, authors, series, collections }
+
+enum _LibraryLayout { grid, list }
+
+enum _StatusChip { all, open, finished, downloaded }
+
 class _LibraryScreenState extends State<LibraryScreen> {
   List<Book> _books = [];
   List<Work> _works = [];
   List<AuthorInfo> _authors = [];
+  List<CollectionInfo> _collections = [];
   bool _loading = true;
   String? _error;
   late DisplayProfile _profile = widget.profile;
   final Set<int> _savedOffline = {};
   String? _filterAuthor;
-  String _filterSeries = '';
-  final TextEditingController _seriesFilter = TextEditingController();
+  String? _filterSeries;
+  int? _filterCollectionId;
+  String _searchQuery = '';
+  _StatusChip _statusChip = _StatusChip.all;
+  _BrowseTab _browseTab = _BrowseTab.all;
+  late _LibraryLayout _layout = widget.profile == DisplayProfile.eink
+      ? _LibraryLayout.list
+      : _LibraryLayout.grid;
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   /// Book id while Read is downloading/opening — e-ink needs instant tap feedback.
   int? _openingBookId;
@@ -895,14 +774,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _changeProfile(DisplayProfile profile) async {
     await widget.onProfileChanged(profile);
-    if (mounted) setState(() => _profile = profile);
+    if (mounted) {
+      setState(() {
+        _profile = profile;
+        // Prefer list on e-ink when switching profiles mid-session.
+        if (profile == DisplayProfile.eink && _layout == _LibraryLayout.grid) {
+          _layout = _LibraryLayout.list;
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
     _connectivity?.cancel();
+    _searchDebounce?.cancel();
     _openingProgress.dispose();
-    _seriesFilter.dispose();
+    _searchController.dispose();
     widget.api.close();
     super.dispose();
   }
@@ -945,10 +833,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   BooksQuery? get _activeQuery {
     final author = _filterAuthor;
-    final series = _filterSeries.trim();
-    if ((author == null || author.isEmpty) && series.isEmpty) return null;
-    return BooksQuery(author: author, series: series.isEmpty ? null : series);
+    final series = _filterSeries;
+    final q = _searchQuery.trim();
+    final collectionId = _filterCollectionId;
+    final status = switch (_statusChip) {
+      _StatusChip.open => 'open',
+      _StatusChip.finished => 'finished',
+      _ => null,
+    };
+    if ((author == null || author.isEmpty) &&
+        (series == null || series.isEmpty) &&
+        q.isEmpty &&
+        collectionId == null &&
+        status == null) {
+      return null;
+    }
+    return BooksQuery(
+      author: author,
+      series: series,
+      status: status,
+      collectionId: collectionId,
+      q: q.isEmpty ? null : q,
+    );
   }
+
+  bool get _hasActiveFilters =>
+      (_filterAuthor != null && _filterAuthor!.isNotEmpty) ||
+      (_filterSeries != null && _filterSeries!.isNotEmpty) ||
+      _filterCollectionId != null ||
+      _searchQuery.trim().isNotEmpty ||
+      _statusChip != _StatusChip.all;
 
   Future<void> _refresh() async {
     try {
@@ -963,12 +877,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         authors = await widget.api.authors();
       } catch (_) {}
+      var collections = <CollectionInfo>[];
+      try {
+        collections = await widget.api.collections();
+      } catch (_) {}
       final saved = await _cachedEpubs(books);
       if (mounted) {
         setState(() {
           _books = books;
           _works = works;
           _authors = authors;
+          _collections = collections;
           _savedOffline
             ..clear()
             ..addAll(saved);
@@ -988,10 +907,106 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<Book> get _visibleBooks {
     final hide = hiddenEditionIds(_books, works: _works);
-    return [
+    final books = [
       for (final b in _books)
         if (!hide.contains(b.id)) b,
     ];
+    if (_statusChip != _StatusChip.downloaded) return books;
+    return [
+      for (final b in books)
+        if (_savedOffline.contains(b.id)) b,
+    ];
+  }
+
+  List<(String name, int count)> get _seriesEntries {
+    final counts = <String, int>{};
+    for (final book in _visibleBooks) {
+      final series = book.series?.trim();
+      if (series == null || series.isEmpty) continue;
+      counts[series] = (counts[series] ?? 0) + 1;
+    }
+    final entries = <(String, int)>[
+      for (final e in counts.entries) (e.key, e.value),
+    ];
+    entries.sort((a, b) => a.$1.toLowerCase().compareTo(b.$1.toLowerCase()));
+    return entries;
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      setState(() => _searchQuery = value.trim());
+      _refresh();
+    });
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _filterAuthor = null;
+      _filterSeries = null;
+      _filterCollectionId = null;
+      _searchQuery = '';
+      _searchController.clear();
+      _statusChip = _StatusChip.all;
+      _browseTab = _BrowseTab.all;
+    });
+    _refresh();
+  }
+
+  Future<void> _openSettings() async {
+    await openSettingsScreen(
+      context: context,
+      current: _profile,
+      onChosen: _changeProfile,
+      api: widget.api,
+      onSignOut: () async {
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+        await _signOut();
+      },
+      onScanLibrary: () async {
+        await _scanLibrary();
+      },
+      onSyncMetadata: () async {
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          final n = await widget.api.syncLibraryMetadata();
+          if (!mounted) return;
+          messenger.showSnackBar(
+            SnackBar(content: Text('Queued $n books for metadata sync.')),
+          );
+        } catch (error) {
+          if (!mounted) return;
+          messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+        }
+      },
+    );
+  }
+
+  void _openBook(Book book) {
+    if (book.opensInReader) {
+      _read(book);
+    } else if (book.opensAsAudiobook) {
+      _listen(book);
+    } else if (book.isConvertingAax) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Still converting this AAX to M4B. Pull to refresh.'),
+        ),
+      );
+    } else if (book.aaxConversionFailed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            book.conversionError ?? 'AAX conversion failed. Check server ffmpeg and SHELF_AAX_TABLES.',
+          ),
+        ),
+      );
+    } else {
+      _record(book);
+    }
   }
 
   String? _localExtension(Book book) {
@@ -1266,8 +1281,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (selected == null || !mounted) return;
     setState(() {
       _filterAuthor = selected.filter.author;
-      _filterSeries = selected.filter.series ?? '';
-      _seriesFilter.text = _filterSeries;
+      _filterSeries = selected.filter.series;
+      _filterCollectionId = selected.filter.collectionId;
+      _searchQuery = selected.filter.query ?? '';
+      _searchController.text = _searchQuery;
+      _statusChip = switch (selected.filter.status) {
+        'open' => _StatusChip.open,
+        'finished' => _StatusChip.finished,
+        _ => _StatusChip.all,
+      };
+      _browseTab = _BrowseTab.all;
     });
     await _refresh();
   }
@@ -2199,59 +2222,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 700;
-    final pad = wide ? 40.0 : 20.0;
+    final pad = wide ? 40.0 : 16.0;
+    final gridCols = width >= 1100
+        ? 6
+        : width >= 700
+        ? 4
+        : 3;
+    final books = _visibleBooks;
+
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('shelf'),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Library tools',
-            onSelected: (value) async {
-              switch (value) {
-                case 'meta-sync':
-                  final messenger = ScaffoldMessenger.of(context);
-                  try {
-                    final n = await widget.api.syncLibraryMetadata();
-                    if (!mounted) return;
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text('Queued $n books for metadata sync.'),
-                      ),
-                    );
-                  } catch (error) {
-                    if (!mounted) return;
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(error.toString())),
-                    );
-                  }
-                case 'scan':
-                  await _scanLibrary();
-                case 'scope':
-                  await _applyScope();
-                case 'settings':
-                  await showDisplayProfilePicker(
-                    context: context,
-                    current: _profile,
-                    onChosen: _changeProfile,
-                  );
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'scan', child: Text('Scan library folder')),
-              PopupMenuItem(
-                value: 'meta-sync',
-                child: Text('Sync library metadata'),
-              ),
-              PopupMenuItem(value: 'scope', child: Text('Apply scope')),
-              PopupMenuItem(value: 'settings', child: Text('Display settings')),
-            ],
-            icon: const Icon(Icons.settings_outlined, size: 28),
+          IconButton(
+            tooltip: 'Apply scope',
+            onPressed: _applyScope,
+            icon: const Icon(Icons.filter_alt_outlined, size: 26),
           ),
           IconButton(
-            onPressed: _signOut,
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout, size: 28),
+            tooltip: 'Settings',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.settings_outlined, size: 28),
           ),
         ],
         bottom: const PreferredSize(
@@ -2268,167 +2260,345 @@ class _LibraryScreenState extends State<LibraryScreen> {
         color: ink,
         backgroundColor: paper,
         onRefresh: _refresh,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(pad, 20, pad, 120),
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: wide ? 900 : 640),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Your library.',
-                    style: Theme.of(context).textTheme.displaySmall,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    libraryReadingBlurb(_visibleBooks),
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 20),
-                  DropdownButtonFormField<String?>(
-                    isExpanded: true,
-                    initialValue: _filterAuthor,
-                    decoration: const InputDecoration(labelText: 'Author'),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('All authors'),
-                      ),
-                      if (_filterAuthor != null &&
-                          !_authors.any((a) => a.name == _filterAuthor))
-                        DropdownMenuItem<String?>(
-                          value: _filterAuthor,
-                          child: Text(_filterAuthor!),
-                        ),
-                      for (final author in _authors)
-                        DropdownMenuItem<String?>(
-                          value: author.name,
-                          child: Text(
-                            '${author.name} (${author.bookCount})',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      setState(() => _filterAuthor = value);
-                      _refresh();
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _seriesFilter,
-                    decoration: InputDecoration(
-                      labelText: 'Series',
-                      suffixIcon: IconButton(
-                        tooltip: 'Apply series filter',
-                        onPressed: () {
-                          setState(
-                            () => _filterSeries = _seriesFilter.text.trim(),
-                          );
-                          _refresh();
-                        },
-                        icon: const Icon(Icons.search),
-                      ),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(pad, 16, pad, 8),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      libraryReadingBlurb(books),
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (value) {
-                      setState(() => _filterSeries = value.trim());
-                      _refresh();
-                    },
-                  ),
-                  if (_filterAuthor != null || _filterSeries.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: () {
-                        setState(() {
-                          _filterAuthor = null;
-                          _filterSeries = '';
-                          _seriesFilter.clear();
-                        });
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _searchController,
+                      decoration: InputDecoration(
+                        labelText: 'Search title or author',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _searchController.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Clear search',
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _searchQuery = '');
+                                  _refresh();
+                                },
+                                icon: const Icon(Icons.clear),
+                              ),
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onChanged: _onSearchChanged,
+                      onSubmitted: (value) {
+                        _searchDebounce?.cancel();
+                        setState(() => _searchQuery = value.trim());
                         _refresh();
                       },
-                      child: const Text('Clear filters'),
                     ),
-                  ],
-                  const SizedBox(height: 20),
-                  const Divider(height: 1, thickness: 1.5, color: hairline),
-                  const SizedBox(height: 20),
-                  if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 48),
-                      child: Center(
-                        child: SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: CircularProgressIndicator(strokeWidth: 3),
-                        ),
-                      ),
-                    ),
-                  if (_error != null)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        Text(
-                          _error!,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
+                        for (final chip in _StatusChip.values)
+                          FilterChip(
+                            label: Text(switch (chip) {
+                              _StatusChip.all => 'All',
+                              _StatusChip.open => 'In progress',
+                              _StatusChip.finished => 'Finished',
+                              _StatusChip.downloaded => 'Downloaded',
+                            }),
+                            selected: _statusChip == chip,
+                            onSelected: (_) {
+                              setState(() => _statusChip = chip);
+                              _refresh();
+                            },
+                            selectedColor: ink,
+                            showCheckmark: false,
+                            labelStyle: TextStyle(
+                              color: _statusChip == chip ? paper : ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            backgroundColor: paper,
+                            side: const BorderSide(color: ink, width: 1.5),
+                            shape: const RoundedRectangleBorder(),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final tab in _BrowseTab.values)
+                                ChoiceChip(
+                                  label: Text(switch (tab) {
+                                    _BrowseTab.all => 'All',
+                                    _BrowseTab.authors => 'Authors',
+                                    _BrowseTab.series => 'Series',
+                                    _BrowseTab.collections => 'Collections',
+                                  }),
+                                  selected: _browseTab == tab,
+                                  onSelected: (_) {
+                                    setState(() => _browseTab = tab);
+                                  },
+                                  selectedColor: ink,
+                                  labelStyle: TextStyle(
+                                    color: _browseTab == tab ? paper : ink,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  backgroundColor: paper,
+                                  side: const BorderSide(
+                                    color: ink,
+                                    width: 1.5,
+                                  ),
+                                  shape: const RoundedRectangleBorder(),
+                                  showCheckmark: false,
+                                ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _refresh,
-                          child: const Text('Try again'),
+                        IconButton(
+                          tooltip: _layout == _LibraryLayout.grid
+                              ? 'List view'
+                              : 'Grid view',
+                          onPressed: () {
+                            setState(() {
+                              _layout = _layout == _LibraryLayout.grid
+                                  ? _LibraryLayout.list
+                                  : _LibraryLayout.grid;
+                            });
+                          },
+                          icon: Icon(
+                            _layout == _LibraryLayout.grid
+                                ? Icons.view_list_outlined
+                                : Icons.grid_view_outlined,
+                            size: 26,
+                          ),
                         ),
                       ],
                     ),
-                  if (!_loading && _books.isEmpty && _error == null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 48),
-                      child: Text(
-                        'Your next chapter starts here. Add a book with Add book.',
-                        style: TextStyle(fontSize: 18),
+                    if (_hasActiveFilters) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: _clearFilters,
+                          child: const Text('Clear filters'),
+                        ),
                       ),
-                    ),
-                  for (final book in _visibleBooks)
-                    _BookTile(
+                    ],
+                    if (_filterAuthor != null ||
+                        _filterSeries != null ||
+                        _filterCollectionId != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          if (_filterAuthor != null) 'Author: $_filterAuthor',
+                          if (_filterSeries != null) 'Series: $_filterSeries',
+                          if (_filterCollectionId != null)
+                            'Collection: ${_collections.where((c) => c.id == _filterCollectionId).map((c) => c.name).firstOrNull ?? '#$_filterCollectionId'}',
+                        ].join(' · '),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    const Divider(height: 1, thickness: 1.5, color: hairline),
+                  ],
+                ),
+              ),
+            ),
+            if (_loading)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                ),
+              )
+            else if (_error != null)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 12, pad, 120),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _refresh,
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (_browseTab == _BrowseTab.authors)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                sliver: SliverList.separated(
+                  itemCount: _authors.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(height: 1, thickness: 1, color: hairline),
+                  itemBuilder: (context, index) {
+                    final author = _authors[index];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(author.name),
+                      subtitle: Text('${author.bookCount} books'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        setState(() {
+                          _filterAuthor = author.name;
+                          _browseTab = _BrowseTab.all;
+                        });
+                        _refresh();
+                      },
+                    );
+                  },
+                ),
+              )
+            else if (_browseTab == _BrowseTab.series)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                sliver: _seriesEntries.isEmpty
+                    ? const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Text('No series metadata in this view yet.'),
+                        ),
+                      )
+                    : SliverList.separated(
+                        itemCount: _seriesEntries.length,
+                        separatorBuilder: (_, _) => const Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: hairline,
+                        ),
+                        itemBuilder: (context, index) {
+                          final entry = _seriesEntries[index];
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(entry.$1),
+                            subtitle: Text('${entry.$2} books'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () {
+                              setState(() {
+                                _filterSeries = entry.$1;
+                                _browseTab = _BrowseTab.all;
+                              });
+                              _refresh();
+                            },
+                          );
+                        },
+                      ),
+              )
+            else if (_browseTab == _BrowseTab.collections)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                sliver: _collections.isEmpty
+                    ? const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Text(
+                            'No collections yet. Add one from Manage book.',
+                          ),
+                        ),
+                      )
+                    : SliverList.separated(
+                        itemCount: _collections.length,
+                        separatorBuilder: (_, _) => const Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: hairline,
+                        ),
+                        itemBuilder: (context, index) {
+                          final collection = _collections[index];
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(collection.name),
+                            subtitle: Text('${collection.bookCount} books'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () {
+                              setState(() {
+                                _filterCollectionId = collection.id;
+                                _browseTab = _BrowseTab.all;
+                              });
+                              _refresh();
+                            },
+                          );
+                        },
+                      ),
+              )
+            else if (books.isEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 24, pad, 120),
+                sliver: const SliverToBoxAdapter(
+                  child: Text(
+                    'Your next chapter starts here. Add a book with Add book.',
+                    style: TextStyle(fontSize: 18),
+                  ),
+                ),
+              )
+            else if (_layout == _LibraryLayout.list)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final book = books[index];
+                    return _BookTile(
                       api: widget.api,
                       book: book,
                       wide: wide,
                       savedOffline: _savedOffline.contains(book.id),
                       opening: _openingBookId == book.id,
                       openBusy: _openingBookId != null,
-                      onOpen: () {
-                        if (book.opensInReader) {
-                          _read(book);
-                        } else if (book.opensAsAudiobook) {
-                          _listen(book);
-                        } else if (book.isConvertingAax) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Still converting this AAX to M4B. Pull to refresh.',
-                              ),
-                            ),
-                          );
-                        } else if (book.aaxConversionFailed) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                book.conversionError ?? 'AAX conversion failed. Check server ffmpeg and SHELF_AAX_TABLES.',
-                              ),
-                            ),
-                          );
-                        } else {
-                          _record(book);
-                        }
-                      },
+                      onOpen: () => _openBook(book),
                       onManage: () => _manage(book),
-                    ),
-                ],
+                    );
+                  }, childCount: books.length),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: gridCols,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: wide ? 0.62 : 0.58,
+                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final book = books[index];
+                    return _CoverGridTile(
+                      api: widget.api,
+                      book: book,
+                      savedOffline: _savedOffline.contains(book.id),
+                      opening: _openingBookId == book.id,
+                      onOpen: () => _openBook(book),
+                      onManage: () => _manage(book),
+                    );
+                  }, childCount: books.length),
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -2487,6 +2657,157 @@ class _OpenProgressBody extends StatelessWidget {
             ),
         ],
       ],
+    );
+  }
+}
+
+class _CoverGridTile extends StatelessWidget {
+  const _CoverGridTile({
+    required this.api,
+    required this.book,
+    required this.savedOffline,
+    required this.onOpen,
+    required this.onManage,
+    this.opening = false,
+  });
+  final ShelfApi api;
+  final Book book;
+  final bool savedOffline;
+  final bool opening;
+  final VoidCallback onOpen;
+  final VoidCallback onManage;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = book.isImported
+        ? book.percentage
+        : book.pagesRead / book.totalPages!;
+    final showLocalIcon = book.opensInReader || book.opensAsAudiobook;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: hairline, width: 1.5),
+      ),
+      child: Material(
+        color: paper,
+        child: InkWell(
+          onTap: opening ? null : onOpen,
+          onLongPress: onManage,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (book.hasCover)
+                      Image.network(
+                        api.base
+                            .resolve('/api/v1/books/${book.id}/cover')
+                            .toString(),
+                        headers: api.readerHeaders,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, error, stack) => const ColoredBox(
+                          color: paper,
+                          child: Icon(Icons.menu_book_outlined, size: 40),
+                        ),
+                      )
+                    else
+                      const ColoredBox(
+                        color: paper,
+                        child: Icon(Icons.menu_book_outlined, size: 40),
+                      ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SizedBox(
+                        height: 4,
+                        child: FractionallySizedBox(
+                          widthFactor: progress.clamp(0.0, 1.0),
+                          heightFactor: 1,
+                          alignment: Alignment.centerLeft,
+                          child: const ColoredBox(color: ink),
+                        ),
+                      ),
+                    ),
+                    if (showLocalIcon)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: paper,
+                            border: Border.all(color: ink, width: 1.5),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: _LocalCopyIcon(
+                              downloaded: savedOffline,
+                              forAudiobook: book.opensAsAudiobook,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (opening)
+                      const ColoredBox(
+                        color: Color(0x99111111),
+                        child: Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              color: paper,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                child: Text(
+                  book.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        book.author.isEmpty ? 'Unknown author' : book.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      tooltip: 'Manage book',
+                      onPressed: onManage,
+                      icon: const Icon(Icons.more_horiz, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

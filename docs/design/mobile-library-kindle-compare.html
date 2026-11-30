@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shelf mobile library — current vs Kindle-shaped</title>
+<style>
+  :root {
+    --paper: #ffffff;
+    --ink: #111111;
+    --soft: #333333;
+    --hair: #111111;
+    --muted: #666666;
+    --track: #dddddd;
+    --frame: #1a1a1a;
+    --chrome: #f4f4f4;
+    --accent: #111111;
+    --gap: 12px;
+    --radius: 0;
+    font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #eceae4;
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 20px 16px 48px;
+  }
+
+  h1 {
+    font-family: "Instrument Serif", "Times New Roman", Georgia, serif;
+    font-weight: 400;
+    font-size: clamp(1.75rem, 3vw, 2.35rem);
+    margin: 0 0 6px;
+    letter-spacing: -0.02em;
+  }
+  .lede {
+    margin: 0 0 18px;
+    max-width: 62ch;
+    color: var(--soft);
+    line-height: 1.45;
+    font-size: 0.98rem;
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 18px;
+    padding: 10px 12px;
+    background: #fff;
+    border: 1.5px solid #111;
+  }
+  .controls label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+  .seg {
+    display: inline-flex;
+    border: 1.5px solid var(--ink);
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    background: var(--paper);
+    color: var(--ink);
+    padding: 8px 12px;
+    font: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+    min-height: 40px;
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .seg button + button {
+    border-left: 1.5px solid var(--ink);
+  }
+  .note {
+    margin-left: auto;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .stage {
+    display: grid;
+    gap: 20px;
+  }
+  .stage.side {
+    grid-template-columns: 1fr 1fr;
+  }
+  @media (max-width: 900px) {
+    .stage.side { grid-template-columns: 1fr; }
+    .note { margin-left: 0; width: 100%; }
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel-title {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 600;
+  }
+  .panel-sub {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: -6px;
+  }
+
+  .device {
+    margin: 0 auto;
+    background: var(--frame);
+    padding: 14px 10px 18px;
+    border-radius: 28px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.18);
+    width: var(--device-w, 360px);
+    transition: width 0.2s ease;
+  }
+  .device[data-size="phone"] { --device-w: 360px; }
+  .device[data-size="tablet"] { --device-w: 100%; max-width: 720px; }
+  .device[data-size="eink"] { --device-w: 420px; }
+
+  .bezel {
+    background: var(--paper);
+    border: 2px solid #000;
+    height: var(--device-h, 680px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .device[data-size="tablet"] .bezel { --device-h: 560px; }
+  .device[data-size="eink"] .bezel {
+    --device-h: 640px;
+    filter: grayscale(1) contrast(1.05);
+  }
+
+  .status {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 12px 2px;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+
+  .appbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-bottom: 1.5px solid var(--hair);
+  }
+  .brand {
+    font-family: "Instrument Serif", Georgia, serif;
+    font-size: 1.25rem;
+  }
+  .appbar .icons {
+    display: flex;
+    gap: 4px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font-size: 1.1rem;
+    color: var(--ink);
+  }
+
+  .scroll {
+    flex: 1;
+    overflow: auto;
+    padding: 14px 14px 72px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .heading {
+    font-family: "Instrument Serif", Georgia, serif;
+    font-size: 1.7rem;
+    margin: 0 0 6px;
+  }
+  .blurb {
+    margin: 0 0 14px;
+    font-size: 0.95rem;
+    line-height: 1.35;
+  }
+
+  /* —— Current layout —— */
+  .field {
+    margin-bottom: 10px;
+  }
+  .field label {
+    display: block;
+    font-size: 0.78rem;
+    margin-bottom: 4px;
+  }
+  .field select,
+  .field input {
+    width: 100%;
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    padding: 10px 10px;
+    font: inherit;
+    font-size: 0.95rem;
+    border-radius: 0;
+  }
+  .clear {
+    background: none;
+    border: 0;
+    color: var(--ink);
+    text-decoration: underline;
+    font: inherit;
+    padding: 4px 0 10px;
+    cursor: pointer;
+  }
+  .divider {
+    border: 0;
+    border-top: 1.5px solid var(--hair);
+    margin: 12px 0 16px;
+  }
+
+  .card {
+    border: 1.5px solid var(--hair);
+    padding: 14px;
+    margin-bottom: 16px;
+    background: var(--paper);
+  }
+  .card-cover {
+    width: 88px;
+    height: 128px;
+    border: 1.5px solid var(--ink);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: flex-end;
+    padding: 8px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  }
+  .device[data-size="tablet"] .card {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 16px;
+  }
+  .device[data-size="tablet"] .card-cover {
+    width: 110px;
+    height: 160px;
+    margin: 0;
+  }
+  .card h3 {
+    margin: 0;
+    font-size: 1.15rem;
+    line-height: 1.2;
+  }
+  .card .author {
+    margin: 6px 0 12px;
+    font-size: 0.95rem;
+  }
+  .bar {
+    height: 10px;
+    border: 1.5px solid var(--ink);
+    margin-bottom: 6px;
+  }
+  .bar > i {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+  }
+  .meta {
+    font-size: 0.85rem;
+    margin-bottom: 12px;
+  }
+  .btn-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .btn {
+    appearance: none;
+    border: 1.5px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 10px 12px;
+    font: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+    text-align: center;
+    min-height: 42px;
+  }
+  .btn.outline {
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .fab {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    background: var(--ink);
+    color: var(--paper);
+    border: 0;
+    padding: 12px 16px;
+    font: inherit;
+    font-size: 0.9rem;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 4px 0 rgba(0,0,0,0.25);
+    cursor: default;
+  }
+
+  /* —— Proposed Kindle-shaped —— */
+  .search-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .search-row input {
+    flex: 1;
+    border: 2px solid var(--ink);
+    padding: 9px 10px;
+    font: inherit;
+    font-size: 0.92rem;
+    background: var(--paper);
+  }
+  .search-row button {
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    width: 42px;
+    cursor: pointer;
+    font-size: 1rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .chip {
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    min-height: 34px;
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .browse {
+    display: flex;
+    gap: 0;
+    border-bottom: 1.5px solid var(--hair);
+    margin: 0 -14px 12px;
+    padding: 0 14px;
+    overflow-x: auto;
+  }
+  .browse button {
+    border: 0;
+    background: transparent;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+    white-space: nowrap;
+    border-bottom: 2.5px solid transparent;
+    color: var(--soft);
+  }
+  .browse button[aria-selected="true"] {
+    color: var(--ink);
+    font-weight: 600;
+    border-bottom-color: var(--ink);
+  }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    font-size: 0.82rem;
+  }
+  .toolbar .view-tog {
+    display: inline-flex;
+    border: 1.5px solid var(--ink);
+  }
+  .toolbar .view-tog button {
+    border: 0;
+    background: var(--paper);
+    padding: 6px 10px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.78rem;
+  }
+  .toolbar .view-tog button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .toolbar .view-tog button + button {
+    border-left: 1.5px solid var(--ink);
+  }
+
+  .continue {
+    margin-bottom: 14px;
+  }
+  .continue h4 {
+    margin: 0 0 8px;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .continue-row {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .continue-item {
+    flex: 0 0 auto;
+    width: 72px;
+  }
+  .continue-item .thumb {
+    width: 72px;
+    height: 104px;
+    border: 1.5px solid var(--ink);
+    margin-bottom: 4px;
+  }
+  .continue-item .t {
+    font-size: 0.68rem;
+    line-height: 1.2;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px 8px;
+  }
+  .device[data-size="tablet"] .grid {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .device[data-size="eink"] .grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px 10px;
+  }
+
+  .tile {
+    cursor: pointer;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+  }
+  .tile .cover {
+    aspect-ratio: 2 / 3;
+    border: 1.5px solid var(--ink);
+    margin-bottom: 6px;
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    padding: 6px;
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.55);
+  }
+  .device[data-size="eink"] .tile .cover {
+    font-size: 0.72rem;
+    padding: 8px;
+  }
+  .tile .prog {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: rgba(255,255,255,0.35);
+  }
+  .tile .prog > i {
+    display: block;
+    height: 100%;
+    background: #fff;
+  }
+  .tile .badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 16px;
+    height: 16px;
+    background: var(--paper);
+    border: 1.5px solid var(--ink);
+    font-size: 0.55rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    color: var(--ink);
+    text-shadow: none;
+  }
+  .tile .title {
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.2;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .device[data-size="eink"] .tile .title {
+    font-size: 0.85rem;
+  }
+  .tile .by {
+    font-size: 0.65rem;
+    color: var(--muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .list-mode .grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .list-mode .tile {
+    display: grid;
+    grid-template-columns: 48px 1fr auto;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--track);
+  }
+  .list-mode .tile .cover {
+    width: 48px;
+    height: 70px;
+    aspect-ratio: auto;
+    margin: 0;
+    font-size: 0.45rem;
+  }
+  .list-mode .tile .prog,
+  .list-mode .tile .badge { display: none; }
+  .list-mode .tile .title {
+    -webkit-line-clamp: 1;
+    font-size: 0.9rem;
+  }
+  .list-mode .pct {
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .empty {
+    padding: 28px 8px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 64px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 8px 14px;
+    font-size: 0.82rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    white-space: nowrap;
+    max-width: 90%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .toast.show { opacity: 1; }
+
+  .legend {
+    margin-top: 22px;
+    padding: 14px 16px;
+    background: #fff;
+    border: 1.5px solid #111;
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .legend h2 {
+    font-family: "Instrument Serif", Georgia, serif;
+    font-size: 1.25rem;
+    font-weight: 400;
+    margin: 0 0 8px;
+  }
+  .legend ul {
+    margin: 0;
+    padding-left: 1.2em;
+  }
+  .legend li { margin-bottom: 4px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .device { transition: none; }
+    .toast { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <h1>Shelf mobile library</h1>
+    <p class="lede">
+      Interactive mock — <strong>current tall cards</strong> vs a
+      <strong>Kindle-shaped Shelf</strong> (cover grid, chips, search, Continue).
+      Same e-ink paper/ink vocabulary; layout and density change, not Amazon chrome.
+    </p>
+
+    <div class="controls" role="toolbar" aria-label="Mock controls">
+      <label>Compare</label>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="side" aria-pressed="true">Side by side</button>
+        <button type="button" data-mode="current" aria-pressed="false">Current only</button>
+        <button type="button" data-mode="proposed" aria-pressed="false">Proposed only</button>
+      </div>
+      <label style="margin-left:8px">Device</label>
+      <div class="seg" id="sizeSeg">
+        <button type="button" data-size="phone" aria-pressed="true">Phone</button>
+        <button type="button" data-size="tablet" aria-pressed="false">Tablet</button>
+        <button type="button" data-size="eink" aria-pressed="false">E-ink</button>
+      </div>
+      <span class="note">Filters on the right are live · tap a cover for a toast</span>
+    </div>
+
+    <div class="stage side" id="stage">
+      <!-- CURRENT -->
+      <section class="panel" data-panel="current">
+        <div class="panel-title">Current · Shelf today</div>
+        <div class="panel-sub">Author dropdown + series text · one large card per book</div>
+        <div class="device" data-size="phone" data-role="device">
+          <div class="bezel" id="currentBezel">
+            <div class="status"><span>9:41</span><span>●●●</span></div>
+            <div class="appbar">
+              <div class="brand">shelf</div>
+              <div class="icons">
+                <button class="icon-btn" type="button" aria-label="Settings">⚙</button>
+                <button class="icon-btn" type="button" aria-label="Sign out">⎋</button>
+              </div>
+            </div>
+            <div class="scroll" id="currentScroll"></div>
+            <button class="fab" type="button">＋ Add book</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROPOSED -->
+      <section class="panel" data-panel="proposed">
+        <div class="panel-title">Proposed · Kindle-shaped Shelf</div>
+        <div class="panel-sub">Grid density · chips · search · Continue · browse tabs</div>
+        <div class="device" data-size="phone" data-role="device">
+          <div class="bezel" id="proposedBezel">
+            <div class="status"><span>9:41</span><span>●●●</span></div>
+            <div class="appbar">
+              <div class="brand">shelf</div>
+              <div class="icons">
+                <button class="icon-btn" type="button" aria-label="Settings">⚙</button>
+                <button class="icon-btn" type="button" aria-label="Sign out">⎋</button>
+              </div>
+            </div>
+            <div class="scroll" id="proposedScroll"></div>
+            <button class="fab" type="button">＋ Add book</button>
+            <div class="toast" id="toast" role="status"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="legend">
+      <h2>What changes</h2>
+      <ul>
+        <li><strong>Density:</strong> ~3–5 covers per row instead of one full-width card (~4× more titles above the fold).</li>
+        <li><strong>Find:</strong> search + status/downloaded/audio chips replace author-only dropdown as the primary path.</li>
+        <li><strong>Browse:</strong> All / Authors / Series / Collections as tabs (API already exists from M11).</li>
+        <li><strong>E-ink:</strong> larger titles, 2-column grid (or list) — covers alone are weak in grayscale.</li>
+        <li><strong>Kept:</strong> offline badge, Manage via long-press (toast here), folded companions, paper/ink palette.</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+const BOOKS = [
+  { id:1, title:"The Way of Kings", author:"Brandon Sanderson", series:"Stormlight Archive", pct:0.62, status:"open", audio:true, downloaded:true, hue:"#3a4a6b" },
+  { id:2, title:"Words of Radiance", author:"Brandon Sanderson", series:"Stormlight Archive", pct:0.18, status:"open", audio:true, downloaded:false, hue:"#6b3a3a" },
+  { id:3, title:"Oathbringer", author:"Brandon Sanderson", series:"Stormlight Archive", pct:0, status:"open", audio:true, downloaded:false, hue:"#4a5a3a" },
+  { id:4, title:"Rhythm of War", author:"Brandon Sanderson", series:"Stormlight Archive", pct:0, status:"open", audio:false, downloaded:true, hue:"#5a3a6b" },
+  { id:5, title:"The Return of the King", author:"J.R.R. Tolkien", series:"The Lord of the Rings", pct:0.91, status:"open", audio:true, downloaded:true, hue:"#2f4f3a" },
+  { id:6, title:"The Fellowship of the Ring", author:"J.R.R. Tolkien", series:"The Lord of the Rings", pct:1, status:"finished", audio:false, downloaded:true, hue:"#4a3a2a" },
+  { id:7, title:"Project Hail Mary", author:"Andy Weir", series:"", pct:0.44, status:"open", audio:true, downloaded:true, hue:"#1a3a5a" },
+  { id:8, title:"The Martian", author:"Andy Weir", series:"", pct:1, status:"finished", audio:false, downloaded:false, hue:"#8a4a2a" },
+  { id:9, title:"Circe", author:"Madeline Miller", series:"", pct:0.07, status:"open", audio:false, downloaded:false, hue:"#6b2a4a" },
+  { id:10, title:"Klara and the Sun", author:"Kazuo Ishiguro", series:"", pct:0, status:"open", audio:false, downloaded:true, hue:"#3a5a6b" },
+  { id:11, title:"Piranesi", author:"Susanna Clarke", series:"", pct:0.33, status:"open", audio:false, downloaded:false, hue:"#2a4a4a" },
+  { id:12, title:"Dune", author:"Frank Herbert", series:"Dune", pct:0.55, status:"open", audio:true, downloaded:true, hue:"#8a6a2a" },
+  { id:13, title:"Children of Dune", author:"Frank Herbert", series:"Dune", pct:0, status:"open", audio:false, downloaded:false, hue:"#6a5a2a" },
+  { id:14, title:"Four Lamps", author:"Shelf Fixture", series:"Align Smoke", pct:0.12, status:"open", audio:true, downloaded:true, hue:"#111111" },
+  { id:15, title:"The Left Hand of Darkness", author:"Ursula K. Le Guin", series:"Hainish Cycle", pct:1, status:"finished", audio:false, downloaded:true, hue:"#2a3a5a" },
+];
+
+const state = {
+  mode: "side",
+  size: "phone",
+  author: null,
+  series: "",
+  q: "",
+  chip: "all", // all | downloaded | open | finished | audio
+  browse: "all", // all | authors | series | collections
+  view: "grid", // grid | list
+};
+
+function authors() {
+  const map = new Map();
+  for (const b of BOOKS) map.set(b.author, (map.get(b.author) || 0) + 1);
+  return [...map.entries()].sort((a,b) => a[0].localeCompare(b[0]));
+}
+
+function filterCurrent() {
+  return BOOKS.filter(b => {
+    if (state.author && b.author !== state.author) return false;
+    if (state.series && !b.series.toLowerCase().includes(state.series.toLowerCase())) return false;
+    return true;
+  });
+}
+
+function filterProposed() {
+  let list = BOOKS.slice();
+  if (state.q.trim()) {
+    const q = state.q.trim().toLowerCase();
+    list = list.filter(b =>
+      b.title.toLowerCase().includes(q) ||
+      b.author.toLowerCase().includes(q) ||
+      b.series.toLowerCase().includes(q)
+    );
+  }
+  if (state.chip === "downloaded") list = list.filter(b => b.downloaded);
+  if (state.chip === "open") list = list.filter(b => b.status === "open");
+  if (state.chip === "finished") list = list.filter(b => b.status === "finished");
+  if (state.chip === "audio") list = list.filter(b => b.audio);
+  return list;
+}
+
+function coverStyle(b) {
+  return `background: linear-gradient(160deg, ${b.hue} 0%, #111 95%);`;
+}
+
+function readingBlurb(list) {
+  const open = list.filter(b => b.status === "open" && b.pct > 0 && b.pct < 1).length;
+  return open
+    ? `${list.length} books · ${open} in progress`
+    : `${list.length} books on this device view`;
+}
+
+function renderCurrent() {
+  const list = filterCurrent();
+  const authorOpts = authors().map(([name, n]) =>
+    `<option value="${esc(name)}" ${state.author===name?"selected":""}>${esc(name)} (${n})</option>`
+  ).join("");
+
+  const cards = list.map(b => {
+    const fmt = b.audio ? "Audiobook" : "EPUB";
+    const action = b.audio && b.pct === 0 && !b.downloaded ? "Listen" : (b.audio ? "Listen" : "Read book");
+    const pctLabel = `${Math.round(b.pct*100)}% ${b.audio?"played":"read"} · ${fmt}`;
+    return `
+      <article class="card">
+        <div class="card-cover" style="${coverStyle(b)}">${esc(b.title)}</div>
+        <div>
+          <h3>${esc(b.title)} ${b.downloaded ? "⬇" : ""}</h3>
+          <div class="author">${esc(b.author)}</div>
+          <div class="bar" aria-hidden="true"><i style="width:${b.pct*100}%"></i></div>
+          <div class="meta">${pctLabel}</div>
+          <div class="btn-row">
+            <button class="btn" type="button">${action}</button>
+            <button class="btn outline" type="button">Manage book</button>
+          </div>
+        </div>
+      </article>`;
+  }).join("") || `<p class="empty">No books match these filters.</p>`;
+
+  document.getElementById("currentScroll").innerHTML = `
+    <h2 class="heading">Your library.</h2>
+    <p class="blurb">${readingBlurb(list)}</p>
+    <div class="field">
+      <label for="authorSel">Author</label>
+      <select id="authorSel">
+        <option value="">All authors</option>
+        ${authorOpts}
+      </select>
+    </div>
+    <div class="field">
+      <label for="seriesInp">Series</label>
+      <input id="seriesInp" type="search" placeholder="Type series name…" value="${esc(state.series)}" />
+    </div>
+    ${(state.author || state.series) ? `<button class="clear" type="button" id="clearCur">Clear filters</button>` : ""}
+    <hr class="divider" />
+    ${cards}`;
+
+  document.getElementById("authorSel").onchange = (e) => {
+    state.author = e.target.value || null;
+    renderCurrent();
+  };
+  const seriesInp = document.getElementById("seriesInp");
+  seriesInp.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      state.series = seriesInp.value.trim();
+      renderCurrent();
+    }
+  };
+  seriesInp.onchange = () => {
+    state.series = seriesInp.value.trim();
+    renderCurrent();
+  };
+  const clear = document.getElementById("clearCur");
+  if (clear) clear.onclick = () => {
+    state.author = null;
+    state.series = "";
+    renderCurrent();
+  };
+}
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+function renderProposed() {
+  const list = filterProposed();
+  const continuing = BOOKS.filter(b => b.status === "open" && b.pct > 0 && b.pct < 1).slice(0, 6);
+
+  let body = "";
+  if (state.browse === "authors") {
+    body = `<div class="list-mode"><div class="grid">` +
+      authors().map(([name, n]) =>
+        `<button class="tile" type="button" data-author="${esc(name)}" style="display:block;padding:12px 0;border-bottom:1px solid var(--track);width:100%;text-align:left">
+          <div class="title" style="-webkit-line-clamp:1;font-size:1rem">${esc(name)}</div>
+          <div class="by">${n} books</div>
+        </button>`
+      ).join("") + `</div></div>`;
+  } else if (state.browse === "series") {
+    const series = [...new Set(BOOKS.map(b => b.series).filter(Boolean))].sort();
+    body = `<div class="list-mode"><div class="grid">` +
+      series.map(s =>
+        `<button class="tile" type="button" data-series="${esc(s)}" style="display:block;padding:12px 0;border-bottom:1px solid var(--track);width:100%;text-align:left">
+          <div class="title" style="-webkit-line-clamp:1;font-size:1rem">${esc(s)}</div>
+        </button>`
+      ).join("") + `</div></div>`;
+  } else if (state.browse === "collections") {
+    body = `<div class="empty">Collections would list here<br/>(API already exists — empty in this mock)</div>`;
+  } else {
+    const tiles = list.map(b => `
+      <button class="tile" type="button" data-open="${b.id}">
+        <div class="cover" style="${coverStyle(b)}">
+          ${esc(shortTitle(b.title))}
+          ${b.downloaded ? `<span class="badge" title="Downloaded">✓</span>` : ""}
+          <span class="prog"><i style="width:${b.pct*100}%"></i></span>
+        </div>
+        <div class="title">${esc(b.title)}</div>
+        <div class="by">${esc(b.author)}</div>
+        <div class="pct">${Math.round(b.pct*100)}%</div>
+      </button>`).join("") || `<p class="empty">No books match.</p>`;
+
+    body = `
+      ${state.chip === "all" && !state.q ? `
+      <div class="continue">
+        <h4>Continue reading</h4>
+        <div class="continue-row">
+          ${continuing.map(b => `
+            <button class="continue-item tile" type="button" data-open="${b.id}">
+              <div class="thumb cover" style="${coverStyle(b)};aspect-ratio:auto;height:104px;width:72px"></div>
+              <div class="t">${esc(b.title)}</div>
+            </button>`).join("")}
+        </div>
+      </div>` : ""}
+      <div class="toolbar">
+        <span>${list.length} titles</span>
+        <div class="view-tog" role="group" aria-label="View">
+          <button type="button" data-view="grid" aria-pressed="${state.view==="grid"}">Grid</button>
+          <button type="button" data-view="list" aria-pressed="${state.view==="list"}">List</button>
+        </div>
+      </div>
+      <div class="${state.view==="list"?"list-mode":""}">
+        <div class="grid">${tiles}</div>
+      </div>`;
+  }
+
+  document.getElementById("proposedScroll").innerHTML = `
+    <div class="search-row">
+      <input id="qInp" type="search" placeholder="Search title, author, series…" value="${esc(state.q)}" />
+      <button type="button" id="qGo" aria-label="Search">⌕</button>
+    </div>
+    <div class="chips" role="group" aria-label="Filters">
+      ${chip("all","All")}
+      ${chip("downloaded","Downloaded")}
+      ${chip("open","Open")}
+      ${chip("finished","Finished")}
+      ${chip("audio","Audio")}
+    </div>
+    <div class="browse" role="tablist">
+      ${tab("all","All")}
+      ${tab("authors","Authors")}
+      ${tab("series","Series")}
+      ${tab("collections","Collections")}
+    </div>
+    ${body}`;
+
+  const qInp = document.getElementById("qInp");
+  const applyQ = () => { state.q = qInp.value; state.browse = "all"; renderProposed(); };
+  document.getElementById("qGo").onclick = applyQ;
+  qInp.onkeydown = (e) => { if (e.key === "Enter") applyQ(); };
+
+  document.querySelectorAll(".chip").forEach(btn => {
+    btn.onclick = () => { state.chip = btn.dataset.chip; state.browse = "all"; renderProposed(); };
+  });
+  document.querySelectorAll(".browse button").forEach(btn => {
+    btn.onclick = () => { state.browse = btn.dataset.browse; renderProposed(); };
+  });
+  document.querySelectorAll("[data-view]").forEach(btn => {
+    btn.onclick = () => { state.view = btn.dataset.view; renderProposed(); };
+  });
+  document.querySelectorAll("[data-open]").forEach(btn => {
+    btn.onclick = () => {
+      const b = BOOKS.find(x => x.id === +btn.dataset.open);
+      if (b) showToast(`Open · ${b.title}  (Manage = long-press)`);
+    };
+  });
+  document.querySelectorAll("[data-author]").forEach(btn => {
+    btn.onclick = () => {
+      state.q = btn.dataset.author;
+      state.browse = "all";
+      renderProposed();
+    };
+  });
+  document.querySelectorAll("[data-series]").forEach(btn => {
+    btn.onclick = () => {
+      state.q = btn.dataset.series;
+      state.browse = "all";
+      renderProposed();
+    };
+  });
+}
+
+function chip(id, label) {
+  return `<button type="button" class="chip" data-chip="${id}" aria-pressed="${state.chip===id}">${label}</button>`;
+}
+function tab(id, label) {
+  return `<button type="button" role="tab" data-browse="${id}" aria-selected="${state.browse===id}">${label}</button>`;
+}
+function shortTitle(t) {
+  return t.length > 28 ? t.slice(0, 26) + "…" : t;
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  })[c]);
+}
+
+function applyMode() {
+  const stage = document.getElementById("stage");
+  stage.classList.toggle("side", state.mode === "side");
+  document.querySelectorAll("[data-panel]").forEach(p => {
+    const show = state.mode === "side" || state.mode === p.dataset.panel;
+    p.hidden = !show;
+  });
+  document.querySelectorAll("#modeSeg button").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode));
+  });
+}
+
+function applySize() {
+  document.querySelectorAll("[data-role=device]").forEach(d => {
+    d.dataset.size = state.size;
+  });
+  document.querySelectorAll("#sizeSeg button").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.size === state.size));
+  });
+  renderCurrent();
+  renderProposed();
+}
+
+document.getElementById("modeSeg").onclick = (e) => {
+  const btn = e.target.closest("button[data-mode]");
+  if (!btn) return;
+  state.mode = btn.dataset.mode;
+  applyMode();
+};
+document.getElementById("sizeSeg").onclick = (e) => {
+  const btn = e.target.closest("button[data-size]");
+  if (!btn) return;
+  state.size = btn.dataset.size;
+  applySize();
+};
+
+applyMode();
+applySize();
+</script>
+</body>
+</html>

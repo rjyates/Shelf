@@ -1125,33 +1125,41 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
 
   Widget _coverScreensaver(Color paper, Color ink) {
     final book = widget.book;
-    final cover = book.hasCover
-        ? Image.network(
+    // Full-bleed cover: contain left letterboxing (tiny art + huge paper).
+    if (book.hasCover) {
+      return Material(
+        color: ink,
+        child: SizedBox.expand(
+          child: Image.network(
             widget.api.base
                 .resolve('/api/v1/books/${book.id}/cover')
                 .toString(),
             headers: widget.api.readerHeaders,
-            fit: BoxFit.contain,
-            errorBuilder: (_, error, stack) => const SizedBox.shrink(),
-          )
-        : null;
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            errorBuilder: (_, error, stack) =>
+                _screensaverTitleFallback(paper, ink),
+          ),
+        ),
+      );
+    }
+    return _screensaverTitleFallback(paper, ink);
+  }
+
+  Widget _screensaverTitleFallback(Color paper, Color ink) {
     return Material(
       color: paper,
-      child: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child:
-                cover ??
-                Text(
-                  book.title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            widget.book.title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: ink,
+              fontSize: 28,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ),
