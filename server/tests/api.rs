@@ -6,6 +6,15 @@ use axum::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// `SHELF_LIBRARY_ROOTS` is process-wide — unique temp paths alone do not
+/// prevent parallel scan tests from overwriting each other.
+async fn lock_library_roots(root: &std::path::Path) -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let guard = LOCK.lock().await;
+    std::env::set_var("SHELF_LIBRARY_ROOTS", root);
+    guard
+}
+
 fn sample_epub_with_media_overlay() -> Vec<u8> {
     use std::io::{Cursor, Write};
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1464,6 +1473,101 @@ async fn account_catalogue_progress_and_restart() {
 }
 
 #[tokio::test]
+async fn health_reports_ok_when_database_is_ready() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = shelf_server::app(temp.path().join("health.db")).unwrap();
+    let (status, body) = call(&app, "GET", "/api/v1/health", Value::Null, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["api_version"], 1);
+    assert!(body["version"].as_str().is_some_and(|v| !v.is_empty()));
+}
+
+#[tokio::test]
+async fn change_password_requires_current_and_accepts_new() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("change-password.db");
+    let app = shelf_server::app(path).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"wrong-password-here",
+                "new_password":"replacement-password-ok"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"test-password-long-enough",
+                "new_password":"test-password-long-enough"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"test-password-long-enough",
+                "new_password":"replacement-password-ok"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/login",
+            json!({"username":"reader","password":"test-password-long-enough"}),
+            None
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/login",
+            json!({"username":"reader","password":"replacement-password-ok"}),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn patch_book_updates_title_and_author() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("patch-meta.db");
@@ -1832,8 +1936,7 @@ async fn library_scan_imports_then_duplicates() {
     let root = temp.path().join("libroot");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("sample.epub"), sample_epub(false)).unwrap();
-    // Process-wide env; unique root path avoids colliding with parallel tests.
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root.to_str().unwrap());
+    let _roots = lock_library_roots(&root).await;
     let app = shelf_server::app(temp.path().join("scan.db")).unwrap();
     let credentials = json!({"username":"reader","password":"test-password-long-enough"});
     call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
@@ -1876,6 +1979,7 @@ async fn library_scan_imports_then_duplicates() {
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["imported"], 0);
     assert_eq!(second["duplicates"], 1);
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
 }
 
 #[tokio::test]
@@ -1912,7 +2016,7 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
     )
     .unwrap();
     std::fs::write(root.join("sample.epub"), sample_epub(false)).unwrap();
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root.to_str().unwrap());
+    let _roots = lock_library_roots(&root).await;
     let app = shelf_server::app(temp.path().join("scan-m3u.db")).unwrap();
     let credentials = json!({"username":"reader","password":"test-password-long-enough"});
     call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
@@ -1960,6 +2064,7 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
         3,
         "{manifest}"
     );
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
 }
 
 #[tokio::test]
@@ -2681,8 +2786,9 @@ async fn aax_import_converts_to_m4b_keeping_source() {
     };
     let _ = file_while;
 
+    // Conversion runs on the shared blocking pool; parallel Argon2 logins can delay it on CI.
     let mut ready = false;
-    for _ in 0..50 {
+    for _ in 0..200 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let catalogue = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
             .await

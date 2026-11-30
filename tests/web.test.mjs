@@ -90,7 +90,11 @@ test("shell nav uses a drawer chrome and reserves scrollbar gutter", () => {
   assert.match(html, /id="nav-backdrop"/);
   assert.match(html, /class="auth-brand"/);
   assert.match(html, /id="settings-account"/);
+  assert.match(html, /id="settings-account"[\s\S]*?id="password-form"/);
   assert.match(html, /id="settings-account"[\s\S]*?id="signout"/);
+  assert.match(html, /data-password-toggle/);
+  assert.match(js, /data-password-toggle/);
+  assert.match(js, /account\/password/);
   const foot = html.match(/<div class="sidebar-foot">[\s\S]*?<\/div>/);
   assert.ok(foot, "sidebar-foot present");
   assert.doesNotMatch(foot[0], /id="signout"/);

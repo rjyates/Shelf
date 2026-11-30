@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -106,8 +106,22 @@ impl AppState {
     ) -> ApiResult<T> {
         let path = self.database.clone();
         tokio::task::spawn_blocking(move || {
-            let mut db = Connection::open(path)?;
-            configure_connection(&db)?;
+            // Post-recreate: large DBs can briefly busy/lock while WAL sidecars appear
+            // or resume_pending workers open writers — retry open, then run the action.
+            let mut attempt = 0u32;
+            let mut db = loop {
+                attempt += 1;
+                match Connection::open(&path).and_then(|db| {
+                    configure_connection(&db)?;
+                    Ok(db)
+                }) {
+                    Ok(db) => break db,
+                    Err(err) if attempt < 8 && sqlite_transient(&err) => {
+                        std::thread::sleep(Duration::from_millis(25 * u64::from(attempt)));
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            };
             action(&mut db)
         })
         .await
@@ -115,9 +129,23 @@ impl AppState {
     }
 }
 
+fn sqlite_transient(err: &rusqlite::Error) -> bool {
+    match err {
+        rusqlite::Error::SqliteFailure(code, _) => matches!(
+            code.code,
+            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+        ),
+        _ => false,
+    }
+}
+
 fn configure_connection(db: &Connection) -> rusqlite::Result<()> {
     // Large read-along imports can hold the write lock while hashing/spilling to disk.
     db.busy_timeout(std::time::Duration::from_secs(60))?;
+    // Re-assert WAL on every open so a wiped -wal/-shm after recreate does not leave
+    // the first writer on DELETE journal under concurrent request opens.
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "synchronous", "NORMAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     Ok(())
 }
@@ -485,6 +513,8 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
     let _ = koreader_sync::migrate(&db);
     let _ = kobo_sync::migrate(&db);
     let _ = opds::migrate(&db);
+    // Prove a writer can take the lock before we accept traffic (large DBs after recreate).
+    db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
     let state = AppState {
         data_dir: database
             .parent()
@@ -510,10 +540,11 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         .route("/ornaments/sprig-trail.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../../web/ornaments/sprig-trail.png").as_slice()) }))
         .route("/ornaments/swallow.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], include_bytes!("../../web/ornaments/swallow.png").as_slice()) }))
         .route("/icons.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], include_str!("../../web/icons.svg")) }))
-        .route("/api/v1/health", get(|| async { Json(serde_json::json!({"status":"ok", "api_version":1, "version":option_env!("SHELF_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))})) }))
+        .route("/api/v1/health", get(health))
         .route("/api/v1/setup", get(setup_status).post(setup))
         .route("/api/v1/login", post(login))
         .route("/api/v1/logout", post(logout))
+        .route("/api/v1/account/password", post(change_password))
         .route("/api/v1/books", get(books).post(add_book))
         .route("/api/v1/books/merge", post(library_org::merge_editions))
         .route(
@@ -883,6 +914,44 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         .with_state(state))
 }
 
+async fn health(State(state): State<AppState>) -> Response {
+    let path = state.database.clone();
+    let version = option_env!("SHELF_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let ready = tokio::task::spawn_blocking(move || {
+        let Ok(db) = Connection::open(path) else {
+            return false;
+        };
+        // Keep the probe under the image HEALTHCHECK timeout (10s).
+        if db.busy_timeout(Duration::from_secs(2)).is_err() {
+            return false;
+        }
+        db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    if ready {
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "ok",
+                "api_version": 1,
+                "version": version
+            })),
+        )
+            .into_response()
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "status": "starting",
+                "api_version": 1,
+                "version": version
+            })),
+        )
+            .into_response()
+    }
+}
+
 async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     state
         .db(|db| {
@@ -989,6 +1058,19 @@ fn authenticate(db: &Connection, headers: &HeaderMap) -> ApiResult<i64> {
     Ok(user_id)
 }
 
+/// Cached dummy hash so unknown usernames still pay one Argon2 verify (not a fresh hash+verify).
+fn login_padding_hash() -> &'static str {
+    static HASH: OnceLock<String> = OnceLock::new();
+    HASH.get_or_init(|| {
+        let salt =
+            SaltString::encode_b64(b"shelf-login-padding").expect("fixed login padding salt");
+        Argon2::default()
+            .hash_password(b"not-a-user-password", &salt)
+            .expect("login padding hash")
+            .to_string()
+    })
+}
+
 async fn login(
     State(state): State<AppState>,
     Json(value): Json<Credentials>,
@@ -997,29 +1079,152 @@ async fn login(
     if value.username.len() > 100 || value.password.len() > 1024 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid credentials."));
     }
-    state.db(move |db| {
-        let record: Option<(i64, String)> = db.query_row("SELECT id,password_hash FROM users WHERE username=?", [value.username.trim()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        // Always perform a password verification, including for unknown usernames.
-        let dummy_salt = SaltString::encode_b64(b"shelf-login-padding").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
-        let dummy = Argon2::default().hash_password(b"not-a-user-password", &dummy_salt).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?.to_string();
-        let hash = record.as_ref().map(|r| r.1.as_str()).unwrap_or(&dummy);
-        let parsed = PasswordHash::new(hash).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
-        if Argon2::default().verify_password(value.password.as_bytes(), &parsed).is_err() || record.is_none() {
-            return Err(ApiError(StatusCode::UNAUTHORIZED, "Username or password is incorrect."));
+    let username = value.username.trim().to_string();
+    let record: Option<(i64, String)> = state
+        .db({
+            let username = username.clone();
+            move |db| {
+                db.query_row(
+                    "SELECT id,password_hash FROM users WHERE username=?",
+                    [username],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(ApiError::from)
+            }
+        })
+        .await?;
+    // One Argon2 verify always — outside the DB connection so a slow verify
+    // does not hold SQLite open across large-library post-recreate contention.
+    let (user_id, hash) = match &record {
+        Some((id, stored)) => (Some(*id), stored.as_str()),
+        None => (None, login_padding_hash()),
+    };
+    let parsed = PasswordHash::new(hash)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
+    if Argon2::default()
+        .verify_password(value.password.as_bytes(), &parsed)
+        .is_err()
+        || user_id.is_none()
+    {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Username or password is incorrect.",
+        ));
+    }
+    let user_id = user_id.unwrap();
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token_digest = token_hash(&token);
+    let mut last_err = None;
+    for attempt in 0..5u32 {
+        match state
+            .db({
+                let token_digest = token_digest.clone();
+                move |db| {
+                    db.execute("DELETE FROM sessions WHERE expires_at <= unixepoch()", [])?;
+                    db.execute(
+                        "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,unixepoch()+?)",
+                        params![token_digest, user_id, SESSION_IDLE_SECS],
+                    )?;
+                    Ok(())
+                }
+            })
+            .await
+        {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(err) if attempt < 4 => {
+                tokio::time::sleep(Duration::from_millis(40 * u64::from(attempt + 1))).await;
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
         }
-        let mut bytes = [0u8; 32]; OsRng.fill_bytes(&mut bytes);
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        db.execute("DELETE FROM sessions WHERE expires_at <= unixepoch()", [])?;
-        db.execute(
-            "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,unixepoch()+?)",
-            params![token_hash(&token), record.unwrap().0, SESSION_IDLE_SECS],
-        )?;
-        let secure = if std::env::var("SHELF_SECURE_COOKIE").as_deref() == Ok("true") { "; Secure" } else { "" };
-        let cookie = format!(
-            "shelf_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}{secure}"
-        );
-        Ok(([(header::SET_COOKIE, cookie), (header::CACHE_CONTROL, "no-store".into())], Json(serde_json::json!({"token":token}))).into_response())
-    }).await
+    }
+    if let Some(err) = last_err {
+        return Err(err);
+    }
+    let secure = if std::env::var("SHELF_SECURE_COOKIE").as_deref() == Ok("true") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "shelf_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}{secure}"
+    );
+    Ok((
+        [
+            (header::SET_COOKIE, cookie),
+            (header::CACHE_CONTROL, "no-store".into()),
+        ],
+        Json(serde_json::json!({"token": token})),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangePassword {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChangePassword>,
+) -> ApiResult<StatusCode> {
+    if body.new_password.len() < 12 || body.new_password.len() > 1024 {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Use a password of 12–1024 bytes.",
+        ));
+    }
+    if body.current_password.len() > 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid credentials."));
+    }
+    if body.current_password == body.new_password {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Choose a different new password.",
+        ));
+    }
+    state
+        .db(move |db| {
+            let user = authenticate(db, &headers)?;
+            let hash: String =
+                db.query_row("SELECT password_hash FROM users WHERE id=?", [user], |r| {
+                    r.get(0)
+                })?;
+            let parsed = PasswordHash::new(&hash).map_err(|_| {
+                ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Password change failed.")
+            })?;
+            if Argon2::default()
+                .verify_password(body.current_password.as_bytes(), &parsed)
+                .is_err()
+            {
+                return Err(ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "Current password is incorrect.",
+                ));
+            }
+            let salt = SaltString::generate(&mut OsRng);
+            let new_hash = Argon2::default()
+                .hash_password(body.new_password.as_bytes(), &salt)
+                .map_err(|_| {
+                    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Password change failed.")
+                })?
+                .to_string();
+            db.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                params![new_hash, user],
+            )?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {

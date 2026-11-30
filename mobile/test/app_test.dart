@@ -96,6 +96,37 @@ void main() {
     );
   });
 
+  test(
+    'probeReachable is true when GET setup returns setup_required',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) async {
+        request.response.headers.contentType = ContentType.json;
+        if (request.uri.path.endsWith('/setup') && request.method == 'GET') {
+          request.response.write(jsonEncode({'setup_required': false}));
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+      final client = HttpOverrides.runWithHttpOverrides(
+        () => HttpClient(),
+        _RealHttpOverrides(),
+      );
+      final api = ShelfApi(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+        client: client,
+      );
+      try {
+        expect(await api.probeReachable(), isTrue);
+      } finally {
+        api.close();
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    },
+  );
+
   test('does not follow a redirect while signing in', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final subscription = server.listen((request) async {

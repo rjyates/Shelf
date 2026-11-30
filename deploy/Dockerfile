@@ -67,7 +67,8 @@ COPY web/orbit-reader/vendor/bookorbit/ATTRIBUTION.md /usr/share/licenses/shelf/
 COPY third_party/storyteller-align/NOTICE.md /usr/share/licenses/shelf/align/STORYTELLER-ALIGN-NOTICE.md
 COPY third_party/storyteller-align/LICENSE.txt /usr/share/licenses/shelf/align/STORYTELLER-ALIGN-LICENSE.txt
 COPY deploy/entrypoint.sh /usr/local/bin/shelf-entrypoint
-RUN chmod 755 /usr/local/bin/shelf-entrypoint
+COPY deploy/healthcheck.sh /usr/local/bin/shelf-healthcheck
+RUN chmod 755 /usr/local/bin/shelf-entrypoint /usr/local/bin/shelf-healthcheck
 
 # CTC emit talks to ghost-story on loopback inside this container (started by entrypoint).
 ENV SHELF_DATA=/data \
@@ -89,6 +90,8 @@ RUN case "${SHELF_GPU_VARIANT}" in \
 
 EXPOSE 8080
 # First boot may download the MMS CTC model into /data/ghost-story (~1.2GB).
-HEALTHCHECK --interval=30s --timeout=3s --start-period=180s \
-  CMD curl --fail --silent http://127.0.0.1:8080/api/v1/health || exit 1
+# Large libraries also spend start-period on SQLite open/migrate before listen.
+# Probe SHELF_LISTEN (see healthcheck.sh) so host-network :8090 is not Unhealthy.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s \
+  CMD ["/usr/local/bin/shelf-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/shelf-entrypoint"]

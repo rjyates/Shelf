@@ -707,6 +707,16 @@ class ShelfApi {
     }
   }
 
+  /// Unauthenticated liveness check against GET /api/v1/setup.
+  Future<bool> probeReachable() async {
+    try {
+      final data = await request('setup');
+      return data is Map && data.containsKey('setup_required');
+    } on ShelfException {
+      return false;
+    }
+  }
+
   Future<void> login(String username, String password) async {
     final data = await request(
       'login',

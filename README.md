@@ -84,7 +84,7 @@ Shelf advertises itself on the local network as mDNS service **`_shelf._tcp`** (
 | Docker **bridge** (default Compose), where the container IP is useless on the LAN | `SHELF_ADVERTISE_URL=http://<host-lan-ip>:<published-port>` and prefer host networking so multicast reaches the LAN |
 | Disable advertise | `SHELF_MDNS=0` |
 
-Credentials are never advertised. Publish a non-loopback port (not only `127.0.0.1:8080`) if devices on Wi‑Fi must reach the server.
+Credentials are never advertised. Publish a non-loopback port (not only `127.0.0.1:8080`) if devices on Wi‑Fi must reach the server. The image healthcheck follows `SHELF_LISTEN` (so host-network `:8090` is not marked Unhealthy while curling `:8080`). After recreate on a large library, wait for `Shelf listening on …` in the logs before signing in — SQLite open/migrate can take a short window.
 
 The foundation supports one account. Sessions expire after seven days; signing out revokes that account's sessions on all devices. Mobile sessions stay in memory and require sign-in after the app closes. Sign-in attempts are limited to twenty per minute across the server. Multiple users, persisted mobile sessions, and device management are later milestones.
 
