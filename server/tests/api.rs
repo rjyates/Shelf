@@ -9,9 +9,20 @@ use tower::ServiceExt;
 /// `SHELF_LIBRARY_ROOTS` is process-wide — unique temp paths alone do not
 /// prevent parallel scan tests from overwriting each other.
 async fn lock_library_roots(root: &std::path::Path) -> tokio::sync::MutexGuard<'static, ()> {
+    lock_library_roots_multi(&[root]).await
+}
+
+async fn lock_library_roots_multi(
+    roots: &[&std::path::Path],
+) -> tokio::sync::MutexGuard<'static, ()> {
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let guard = LOCK.lock().await;
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root);
+    let joined = roots
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(":");
+    std::env::set_var("SHELF_LIBRARY_ROOTS", joined);
     guard
 }
 
@@ -1979,6 +1990,57 @@ async fn library_scan_imports_then_duplicates() {
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["imported"], 0);
     assert_eq!(second["duplicates"], 1);
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
+async fn library_scan_empty_body_visits_every_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let books = temp.path().join("books");
+    let audio = temp.path().join("audiobooks");
+    std::fs::create_dir_all(&books).unwrap();
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(books.join("ebook.epub"), sample_epub(false)).unwrap();
+    // Minimal MPEG so audio ingest accepts the file.
+    let mp3 = {
+        let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+        b.extend(std::iter::repeat_n(0u8, 64));
+        b
+    };
+    std::fs::write(audio.join("solo.mp3"), &mp3).unwrap();
+    let _roots = lock_library_roots_multi(&[&books, &audio]).await;
+    let app = shelf_server::app(temp.path().join("scan-dual.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, empty) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["imported"], 2, "{empty}");
+    assert_eq!(empty["scanned"], 2, "{empty}");
+    let (status, one) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({"root": audio.to_str().unwrap()}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["imported"], 0, "{one}");
+    assert_eq!(one["duplicates"], 1, "{one}");
+    assert_eq!(one["scanned"], 1, "{one}");
     std::env::remove_var("SHELF_LIBRARY_ROOTS");
 }
 
