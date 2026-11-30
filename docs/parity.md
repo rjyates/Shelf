@@ -15,7 +15,7 @@ Shelf's shared EPUB reader is Book Orbit's Foliate/Vue reader hosted under `web/
 
 | Capability | Shelf status |
 | --- | --- |
-| First-account setup, login, session revocation | Implemented; mobile stores session token + password in platform secure storage (silent re-login after idle expiry); server uses a 30-day sliding idle window renewed on authenticated requests |
+| First-account setup, login, session revocation | Implemented; web Settings → Account can change password (`POST /api/v1/account/password`); mobile stores session token + password in platform secure storage (silent re-login after idle expiry); server uses a 30-day sliding idle window renewed on authenticated requests; sign-in is one Argon2 verify (cached padding hash for unknown usernames) |
 | Manual catalogue entries and persisted page progress | Implemented on web and shared mobile |
 | Overview, library search, real catalogue/progress totals | Implemented on web; catalogue/totals on mobile |
 | Android and iPhone shared client | Foundation with login, persisted secure session, catalogue, add book, record progress, Readium EPUB/PDF reader |

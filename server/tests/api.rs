@@ -1464,6 +1464,90 @@ async fn account_catalogue_progress_and_restart() {
 }
 
 #[tokio::test]
+async fn change_password_requires_current_and_accepts_new() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("change-password.db");
+    let app = shelf_server::app(path).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"wrong-password-here",
+                "new_password":"replacement-password-ok"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"test-password-long-enough",
+                "new_password":"test-password-long-enough"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/account/password",
+            json!({
+                "current_password":"test-password-long-enough",
+                "new_password":"replacement-password-ok"
+            }),
+            Some(&token)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/login",
+            json!({"username":"reader","password":"test-password-long-enough"}),
+            None
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/v1/login",
+            json!({"username":"reader","password":"replacement-password-ok"}),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn patch_book_updates_title_and_author() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("patch-meta.db");

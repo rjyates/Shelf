@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -514,6 +514,7 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         .route("/api/v1/setup", get(setup_status).post(setup))
         .route("/api/v1/login", post(login))
         .route("/api/v1/logout", post(logout))
+        .route("/api/v1/account/password", post(change_password))
         .route("/api/v1/books", get(books).post(add_book))
         .route("/api/v1/books/merge", post(library_org::merge_editions))
         .route(
@@ -989,6 +990,19 @@ fn authenticate(db: &Connection, headers: &HeaderMap) -> ApiResult<i64> {
     Ok(user_id)
 }
 
+/// Cached dummy hash so unknown usernames still pay one Argon2 verify (not a fresh hash+verify).
+fn login_padding_hash() -> &'static str {
+    static HASH: OnceLock<String> = OnceLock::new();
+    HASH.get_or_init(|| {
+        let salt =
+            SaltString::encode_b64(b"shelf-login-padding").expect("fixed login padding salt");
+        Argon2::default()
+            .hash_password(b"not-a-user-password", &salt)
+            .expect("login padding hash")
+            .to_string()
+    })
+}
+
 async fn login(
     State(state): State<AppState>,
     Json(value): Json<Credentials>,
@@ -999,12 +1013,13 @@ async fn login(
     }
     state.db(move |db| {
         let record: Option<(i64, String)> = db.query_row("SELECT id,password_hash FROM users WHERE username=?", [value.username.trim()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        // Always perform a password verification, including for unknown usernames.
-        let dummy_salt = SaltString::encode_b64(b"shelf-login-padding").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
-        let dummy = Argon2::default().hash_password(b"not-a-user-password", &dummy_salt).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?.to_string();
-        let hash = record.as_ref().map(|r| r.1.as_str()).unwrap_or(&dummy);
+        // One Argon2 verify always: known user → stored hash; unknown → cached padding hash.
+        let (user_id, hash) = match &record {
+            Some((id, stored)) => (Some(*id), stored.as_str()),
+            None => (None, login_padding_hash()),
+        };
         let parsed = PasswordHash::new(hash).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Sign in failed."))?;
-        if Argon2::default().verify_password(value.password.as_bytes(), &parsed).is_err() || record.is_none() {
+        if Argon2::default().verify_password(value.password.as_bytes(), &parsed).is_err() || user_id.is_none() {
             return Err(ApiError(StatusCode::UNAUTHORIZED, "Username or password is incorrect."));
         }
         let mut bytes = [0u8; 32]; OsRng.fill_bytes(&mut bytes);
@@ -1012,7 +1027,7 @@ async fn login(
         db.execute("DELETE FROM sessions WHERE expires_at <= unixepoch()", [])?;
         db.execute(
             "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,unixepoch()+?)",
-            params![token_hash(&token), record.unwrap().0, SESSION_IDLE_SECS],
+            params![token_hash(&token), user_id.unwrap(), SESSION_IDLE_SECS],
         )?;
         let secure = if std::env::var("SHELF_SECURE_COOKIE").as_deref() == Ok("true") { "; Secure" } else { "" };
         let cookie = format!(
@@ -1020,6 +1035,68 @@ async fn login(
         );
         Ok(([(header::SET_COOKIE, cookie), (header::CACHE_CONTROL, "no-store".into())], Json(serde_json::json!({"token":token}))).into_response())
     }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangePassword {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChangePassword>,
+) -> ApiResult<StatusCode> {
+    if body.new_password.len() < 12 || body.new_password.len() > 1024 {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Use a password of 12–1024 bytes.",
+        ));
+    }
+    if body.current_password.len() > 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid credentials."));
+    }
+    if body.current_password == body.new_password {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Choose a different new password.",
+        ));
+    }
+    state
+        .db(move |db| {
+            let user = authenticate(db, &headers)?;
+            let hash: String =
+                db.query_row("SELECT password_hash FROM users WHERE id=?", [user], |r| {
+                    r.get(0)
+                })?;
+            let parsed = PasswordHash::new(&hash).map_err(|_| {
+                ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Password change failed.")
+            })?;
+            if Argon2::default()
+                .verify_password(body.current_password.as_bytes(), &parsed)
+                .is_err()
+            {
+                return Err(ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "Current password is incorrect.",
+                ));
+            }
+            let salt = SaltString::generate(&mut OsRng);
+            let new_hash = Argon2::default()
+                .hash_password(body.new_password.as_bytes(), &salt)
+                .map_err(|_| {
+                    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Password change failed.")
+                })?
+                .to_string();
+            db.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                params![new_hash, user],
+            )?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {

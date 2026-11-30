@@ -482,20 +482,70 @@ class _ConnectScreenState extends State<ConnectScreen> {
   final _sessions = SessionStore();
   bool _busy = false;
   bool _restoring = true;
+  bool _obscurePassword = true;
+  bool _serverReachable = false;
+  bool _probingServer = false;
+  Timer? _serverProbeTimer;
+  int _serverProbeGen = 0;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    _server.addListener(_scheduleServerProbe);
     _bootstrap();
   }
 
   @override
   void dispose() {
+    _serverProbeTimer?.cancel();
+    _server.removeListener(_scheduleServerProbe);
     _server.dispose();
     _username.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  void _scheduleServerProbe() {
+    _serverProbeTimer?.cancel();
+    _serverProbeGen++;
+    if (_serverReachable || _probingServer) {
+      setState(() {
+        _serverReachable = false;
+        _probingServer = false;
+      });
+    }
+    final text = _server.text.trim();
+    if (text.isEmpty) return;
+    final gen = _serverProbeGen;
+    _serverProbeTimer = Timer(const Duration(milliseconds: 500), () {
+      if (gen != _serverProbeGen) return;
+      unawaited(_probeServer(text));
+    });
+  }
+
+  Future<void> _probeServer(String raw) async {
+    final gen = _serverProbeGen;
+    if (!mounted) return;
+    setState(() {
+      _probingServer = true;
+      _serverReachable = false;
+    });
+    var ok = false;
+    ShelfApi? api;
+    try {
+      api = ShelfApi(Uri.parse(raw));
+      ok = await api.probeReachable();
+    } catch (_) {
+      ok = false;
+    } finally {
+      api?.close();
+    }
+    if (!mounted || gen != _serverProbeGen) return;
+    setState(() {
+      _probingServer = false;
+      _serverReachable = ok;
+    });
   }
 
   Future<void> _bootstrap() async {
@@ -636,11 +686,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (error) {
       api?.close();
       if (mounted) {
-        setState(
-          () => _error = error is ShelfException
-              ? error.message
-              : 'Could not connect to Shelf.',
-        );
+        setState(() {
+          if (error is ShelfException && error.statusCode == 401) {
+            _error = 'Username or password is wrong. Check them and try again.';
+          } else if (error is ShelfException) {
+            _error = error.message;
+          } else {
+            _error = 'Could not connect to Shelf.';
+          }
+        });
       }
     } finally {
       if (mounted) {
@@ -689,9 +743,28 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       keyboardType: TextInputType.url,
                       autocorrect: false,
                       style: const TextStyle(fontSize: 18, color: ink),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Server address',
                         hintText: 'https://shelf.example.com',
+                        suffixIcon: _probingServer
+                            ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: ink,
+                                  ),
+                                ),
+                              )
+                            : Checkbox(
+                                value: _serverReachable,
+                                onChanged: null,
+                                semanticLabel: _serverReachable
+                                    ? 'Server reachable'
+                                    : 'Server not reached yet',
+                              ),
                       ),
                       validator: (value) =>
                           value == null || value.trim().isEmpty
@@ -713,10 +786,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _password,
-                      obscureText: true,
+                      obscureText: _obscurePassword,
                       autofillHints: const [AutofillHints.password],
                       style: const TextStyle(fontSize: 18, color: ink),
-                      decoration: const InputDecoration(labelText: 'Password'),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
+                          ),
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
+                      ),
                       validator: (value) => value == null || value.isEmpty
                           ? 'Enter your password.'
                           : null,

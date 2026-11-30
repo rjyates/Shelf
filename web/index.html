@@ -125,13 +125,25 @@
               required
           /></label>
           <label
-            >Password<input
-              name="password"
-              type="password"
-              autocomplete="current-password"
-              maxlength="1024"
-              required
-          /></label>
+            >Password
+            <span class="password-field"
+              ><input
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                maxlength="1024"
+                required
+              /><button
+                type="button"
+                class="password-toggle"
+                data-password-toggle
+                aria-pressed="false"
+                aria-label="Show password"
+              >
+                Show
+              </button></span
+            ></label
+          >
           <button class="primary" id="auth-submit">Sign in</button>
         </form>
         <p class="fine">Your library stays on your server.</p>
@@ -836,8 +848,38 @@
                 </div>
               </header>
               <p class="fine setting-lede">
-                Sign out ends this browser session. Your library stays on the server.
+                Change your password or sign out. Your library stays on the server.
               </p>
+              <form id="password-form" class="tts-form">
+                <label
+                  >Current password<input
+                    name="currentPassword"
+                    type="password"
+                    required
+                    maxlength="1024"
+                    autocomplete="current-password"
+                /></label>
+                <label
+                  >New password<input
+                    name="newPassword"
+                    type="password"
+                    required
+                    minlength="12"
+                    maxlength="1024"
+                    autocomplete="new-password"
+                /></label>
+                <label
+                  >Confirm new password<input
+                    name="confirmPassword"
+                    type="password"
+                    required
+                    minlength="12"
+                    maxlength="1024"
+                    autocomplete="new-password"
+                /></label>
+                <p id="password-error" role="alert" hidden></p>
+                <button type="submit" class="primary">Change password</button>
+              </form>
               <button type="button" id="signout" class="signout" hidden>Sign out</button>
             </section>
           </div>

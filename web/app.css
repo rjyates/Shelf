@@ -845,6 +845,31 @@ progress {
 .auth label {
   font-size: 14px;
 }
+.password-field {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.password-field input {
+  flex: 1;
+  min-width: 0;
+}
+.password-toggle {
+  flex: 0 0 auto;
+  align-self: stretch;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--color-muted);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-3);
+  color: var(--text);
+  font: 600 13px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.password-toggle[aria-pressed="true"] {
+  background: var(--color-paper-2, var(--color-paper-3));
+}
 /* Signed-out gate: empty stage, brand + dialog only. */
 body.auth-open .sidebar,
 body.auth-open .nav-backdrop,

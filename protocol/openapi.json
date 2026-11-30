@@ -101,6 +101,32 @@
         }
       }
     },
+    "/account/password": {
+      "post": {
+        "summary": "Change the signed-in account password",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password updated"
+          },
+          "400": {
+            "description": "Invalid new password"
+          },
+          "401": {
+            "description": "Missing session or current password incorrect"
+          }
+        }
+      }
+    },
     "/books": {
       "get": {
         "responses": {
@@ -3500,6 +3526,26 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
             "description": "SHA-256 of the uploaded file bytes (hex). Mobile offline cache keys on this."
+          }
+        }
+      },
+      "ChangePassword": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 1024,
+            "description": "At least twelve UTF-8 bytes; must differ from current_password."
           }
         }
       }

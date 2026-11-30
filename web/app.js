@@ -3153,6 +3153,18 @@ function render() {
     );
   }
 }
+document.querySelectorAll("[data-password-toggle]").forEach((toggle) => {
+  toggle.addEventListener("click", () => {
+    const field = toggle.closest(".password-field");
+    const input = field?.querySelector("input");
+    if (!input) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    toggle.setAttribute("aria-pressed", show ? "true" : "false");
+    toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    toggle.textContent = show ? "Hide" : "Show";
+  });
+});
 $("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -3175,6 +3187,42 @@ $("auth-form").addEventListener("submit", async (event) => {
     message(error.message);
   } finally {
     button.disabled = false;
+  }
+});
+$("password-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const err = $("password-error");
+  if (err) err.hidden = true;
+  const currentPassword = form.currentPassword.value;
+  const newPassword = form.newPassword.value;
+  const confirmPassword = form.confirmPassword.value;
+  if (newPassword !== confirmPassword) {
+    if (err) {
+      err.textContent = "New password and confirmation do not match.";
+      err.hidden = false;
+    } else {
+      message("New password and confirmation do not match.");
+    }
+    return;
+  }
+  try {
+    await api("account/password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+    form.reset();
+    message("Password updated.");
+  } catch (error) {
+    if (err) {
+      err.textContent = error.message;
+      err.hidden = false;
+    } else {
+      message(error.message);
+    }
   }
 });
 $("signout").addEventListener("click", async () => {
