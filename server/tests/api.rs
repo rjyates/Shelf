@@ -2109,21 +2109,21 @@ async fn library_scan_groups_m3u_split_audiobook() {
     for i in 1..=3 {
         std::fs::write(
             book_dir.join(format!(
-                "Brandon Sanderson - Words of Radiance {i:02} (3).mp3"
+                "Words of Radiance - Brandon Sanderson {i:02} (3).mp3"
             )),
             &mp3,
         )
         .unwrap();
     }
     std::fs::write(
-        book_dir.join("Brandon Sanderson - Words of Radiance.m3u"),
+        book_dir.join("Words of Radiance - Brandon Sanderson.m3u"),
         "#EXTM3U
 #EXTINF:10,Part 1
-Brandon Sanderson - Words of Radiance 01 (3).mp3
+Words of Radiance - Brandon Sanderson 01 (3).mp3
 #EXTINF:10,Part 2
-Brandon Sanderson - Words of Radiance 02 (3).mp3
+Words of Radiance - Brandon Sanderson 02 (3).mp3
 #EXTINF:10,Part 3
-Brandon Sanderson - Words of Radiance 03 (3).mp3
+Words of Radiance - Brandon Sanderson 03 (3).mp3
 ",
     )
     .unwrap();
@@ -2228,6 +2228,8 @@ async fn library_scan_groups_bindery_part_nn() {
         .filter(|b| b["format"] == "audiolist")
         .collect();
     assert_eq!(audio.len(), 1, "{books}");
+    assert_eq!(audio[0]["title"], "Edgedancer");
+    assert_eq!(audio[0]["author"], "Brandon Sanderson");
     let id = audio[0]["id"].as_i64().unwrap();
     let manifest = call(
         &app,

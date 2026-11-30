@@ -236,12 +236,13 @@ fn parts_are_complete(total: u32, parts: &[(u32, String)]) -> bool {
     }
 }
 
+/// Bindery / Shelf M3U stems are `Title - Author` (last ` - ` is the author).
 fn title_author_from_stem(stem: &str) -> (String, String) {
     let cleaned = stem.replace('_', " ");
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some((author, title)) = cleaned.split_once(" - ") {
-        let author = author.trim();
-        let title = title.trim();
+    if let Some(pos) = cleaned.rfind(" - ") {
+        let title = cleaned[..pos].trim();
+        let author = cleaned[pos + 3..].trim();
         if !author.is_empty() && !title.is_empty() {
             return (title.to_string(), author.to_string());
         }
@@ -604,7 +605,11 @@ pub(crate) fn ingest(
             cover_mime,
             FORMAT,
             storage_path,
-            format!("{}.m3u", title),
+            if author.trim().is_empty() {
+                format!("{title}.m3u")
+            } else {
+                format!("{title} - {}.m3u", author.trim())
+            },
         ],
     )?;
     tx.commit()?;
@@ -774,8 +779,12 @@ subdir/Brandon Sanderson - Words of Radiance 03 (43).mp3
 
     #[test]
     fn title_author_split() {
-        let (title, author) = title_author_from_stem("Brandon Sanderson - Words of Radiance");
-        assert_eq!(title, "Words of Radiance");
+        let (title, author) = title_author_from_stem("Edgedancer - Brandon Sanderson");
+        assert_eq!(title, "Edgedancer");
+        assert_eq!(author, "Brandon Sanderson");
+        // Last ` - ` is author so dashed titles keep their prefix.
+        let (title, author) = title_author_from_stem("Something - Subtitle - Brandon Sanderson");
+        assert_eq!(title, "Something - Subtitle");
         assert_eq!(author, "Brandon Sanderson");
     }
 }
