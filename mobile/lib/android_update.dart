@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,10 @@ const shelfGithubOwner = 'rjyates';
 const shelfGithubRepo = 'Shelf';
 
 const _apkChannel = MethodChannel('shelf.apk/install');
+
+const _checkTimeout = Duration(seconds: 30);
+const _downloadTimeout = Duration(minutes: 10);
+const _sumsTimeout = Duration(seconds: 30);
 
 class AppVersion {
   const AppVersion({required this.versionName, required this.versionCode});
@@ -118,6 +123,45 @@ String? sha256ForApk(String sumsText, {String assetName = 'app-release.apk'}) {
   return null;
 }
 
+/// Map platform/network failures to a short user-facing line.
+String formatUpdateFailure(Object error) {
+  if (error is TimeoutException) {
+    return 'Timed out reaching GitHub. Check the network and try again.';
+  }
+  if (error is SocketException) {
+    return 'Could not reach GitHub. Check the network and try again.';
+  }
+  if (error is PlatformException) {
+    final code = error.code;
+    final message = (error.message ?? '').trim();
+    if (code == 'need_permission') {
+      return message.isEmpty
+          ? 'Allow Shelf to install updates, then try again.'
+          : message;
+    }
+    final lower = '$code $message'.toLowerCase();
+    if (lower.contains('signature') ||
+        lower.contains('incompatible') ||
+        lower.contains('update_incompatible') ||
+        lower.contains('certificates')) {
+      return 'This update is signed differently from the app on the device. '
+          'Uninstall Shelf once, then install the new APK (or use adb install).';
+    }
+    if (message.isNotEmpty) return message;
+    return code;
+  }
+  final text = error.toString();
+  final lower = text.toLowerCase();
+  if (lower.contains('signature') ||
+      lower.contains('incompatible') ||
+      lower.contains('update_incompatible') ||
+      lower.contains('certificates')) {
+    return 'This update is signed differently from the app on the device. '
+        'Uninstall Shelf once, then install the new APK (or use adb install).';
+  }
+  return text;
+}
+
 class AndroidUpdateChecker {
   AndroidUpdateChecker({
     HttpClient? client,
@@ -156,25 +200,31 @@ class AndroidUpdateChecker {
   }
 
   Future<MobileRelease?> fetchLatest() async {
-    final uri = Uri.https('api.github.com', '/repos/$owner/$repo/releases', {
-      'per_page': '30',
-    });
-    final request = await _client.getUrl(uri);
-    request.headers.set(
-      HttpHeaders.acceptHeader,
-      'application/vnd.github+json',
+    return () async {
+      final uri = Uri.https('api.github.com', '/repos/$owner/$repo/releases', {
+        'per_page': '30',
+      });
+      final request = await _client.getUrl(uri);
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'application/vnd.github+json',
+      );
+      request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('GitHub releases HTTP ${response.statusCode}');
+      }
+      final decoded = jsonDecode(body);
+      if (decoded is! List) {
+        throw StateError('GitHub releases payload was not a list');
+      }
+      return pickLatestMobileRelease(decoded);
+    }().timeout(
+      _checkTimeout,
+      onTimeout: () =>
+          throw TimeoutException('GitHub releases check timed out'),
     );
-    request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
-    final response = await request.close().timeout(const Duration(seconds: 20));
-    final body = await response.transform(utf8.decoder).join();
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('GitHub releases HTTP ${response.statusCode}');
-    }
-    final decoded = jsonDecode(body);
-    if (decoded is! List) {
-      throw StateError('GitHub releases payload was not a list');
-    }
-    return pickLatestMobileRelease(decoded);
   }
 
   /// Returns a newer release, or null when already up to date / unavailable.
@@ -191,46 +241,51 @@ class AndroidUpdateChecker {
     MobileRelease release, {
     void Function(int received, int? total)? onProgress,
   }) async {
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/shelf-${release.version}.apk');
-    final request = await _client.getUrl(release.apkUrl);
-    request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
-    final response = await request.close().timeout(
-      const Duration(seconds: 120),
-    );
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('APK download HTTP ${response.statusCode}');
-    }
-    final total = response.contentLength >= 0 ? response.contentLength : null;
-    final sink = file.openWrite();
-    var received = 0;
-    await for (final chunk in response) {
-      sink.add(chunk);
-      received += chunk.length;
-      onProgress?.call(received, total);
-    }
-    await sink.close();
-
-    final expected = await _expectedSha256(release);
-    if (expected != null) {
-      final actual = (await sha256.bind(file.openRead()).first).toString();
-      if (actual != expected) {
-        await file.delete();
-        throw StateError('APK checksum mismatch');
+    return () async {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/shelf-${release.version}.apk');
+      final request = await _client.getUrl(release.apkUrl);
+      request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('APK download HTTP ${response.statusCode}');
       }
-    }
-    return file;
+      final total = response.contentLength >= 0 ? response.contentLength : null;
+      final sink = file.openWrite();
+      var received = 0;
+      await for (final chunk in response) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.close();
+
+      final expected = await _expectedSha256(release);
+      if (expected != null) {
+        final actual = (await sha256.bind(file.openRead()).first).toString();
+        if (actual != expected) {
+          await file.delete();
+          throw StateError('APK checksum mismatch');
+        }
+      }
+      return file;
+    }().timeout(
+      _downloadTimeout,
+      onTimeout: () => throw TimeoutException('APK download timed out'),
+    );
   }
 
   Future<String?> _expectedSha256(MobileRelease release) async {
     final sumsUrl = release.sha256SumsUrl;
     if (sumsUrl == null) return null;
-    final request = await _client.getUrl(sumsUrl);
-    request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
-    final response = await request.close().timeout(const Duration(seconds: 30));
-    if (response.statusCode < 200 || response.statusCode >= 300) return null;
-    final text = await response.transform(utf8.decoder).join();
-    return sha256ForApk(text);
+    return () async {
+      final request = await _client.getUrl(sumsUrl);
+      request.headers.set(HttpHeaders.userAgentHeader, 'ShelfMobile');
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      final text = await response.transform(utf8.decoder).join();
+      return sha256ForApk(text);
+    }().timeout(_sumsTimeout, onTimeout: () => null);
   }
 
   Future<void> installApk(File apk) async {
@@ -241,28 +296,38 @@ class AndroidUpdateChecker {
   }
 }
 
-/// Settings / Connect: check GitHub for a newer `mobile-v*` APK and install.
+void _snack(ScaffoldMessengerState? messenger, String text) {
+  if (messenger == null) return;
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(SnackBar(content: Text(text)));
+}
+
+/// Settings: check GitHub for a newer `mobile-v*` APK and install.
+///
+/// Call from a route that stays mounted (Settings page). Do not
+/// `Navigator.pop` the caller before awaiting this — snackbars still work
+/// via a captured messenger, but the update dialog needs a live context.
 Future<void> runAndroidUpdateCheck(BuildContext context) async {
   if (!Platform.isAndroid) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final checker = AndroidUpdateChecker();
   try {
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('Checking for updates…')),
-    );
+    _snack(messenger, 'Checking for updates…');
     final installed = await checker.installedVersion();
     final latest = await checker.fetchLatest();
-    if (!context.mounted) return;
     if (latest == null) {
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('No mobile release found on GitHub.')),
-      );
+      _snack(messenger, 'No mobile release found on GitHub.');
       return;
     }
     final current = installed?.versionName ?? '';
     if (current.isNotEmpty && !isNewerSemver(latest.version, current)) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('You are on the latest version ($current).')),
+      _snack(messenger, 'You are on the latest version ($current).');
+      return;
+    }
+    if (!context.mounted) {
+      _snack(
+        messenger,
+        'Update ${latest.version} is available. Open Settings → Check for updates again.',
       );
       return;
     }
@@ -272,8 +337,12 @@ Future<void> runAndroidUpdateCheck(BuildContext context) async {
         title: Text('Update to ${latest.version}?'),
         content: Text(
           current.isEmpty
-              ? 'Download and install ${latest.tag} from GitHub Releases.'
-              : 'Installed $current → ${latest.version}. Shelf downloads the APK, verifies the checksum when present, then opens the system installer.',
+              ? 'Download and install ${latest.tag} from GitHub Releases. '
+                    'If Android refuses the install, uninstall Shelf once and try again.'
+              : 'Installed $current → ${latest.version}. Shelf downloads the APK, '
+                    'verifies the checksum when present, then opens the system installer. '
+                    'If Android refuses the install, uninstall Shelf once and install again '
+                    '(signing must match across releases).',
         ),
         actions: [
           TextButton(
@@ -287,18 +356,71 @@ Future<void> runAndroidUpdateCheck(BuildContext context) async {
         ],
       ),
     );
-    if (go != true || !context.mounted) return;
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('Downloading update…')),
+    if (go != true) return;
+    if (!context.mounted) {
+      _snack(messenger, 'Download cancelled — open Settings and try again.');
+      return;
+    }
+
+    final progress = ValueNotifier<double?>(null);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('Downloading ${latest.version}'),
+            content: ValueListenableBuilder<double?>(
+              valueListenable: progress,
+              builder: (context, value, _) {
+                final label = value == null
+                    ? 'Starting…'
+                    : '${(value * 100).clamp(0, 100).round()}%';
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LinearProgressIndicator(value: value),
+                    const SizedBox(height: 12),
+                    Text(label),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
     );
-    final apk = await checker.downloadApk(latest);
+
+    late final File apk;
+    try {
+      var lastBucket = -1;
+      apk = await checker.downloadApk(
+        latest,
+        onProgress: (received, total) {
+          if (total == null || total <= 0) {
+            progress.value = null;
+            return;
+          }
+          final fraction = (received / total).clamp(0.0, 1.0);
+          final bucket = (fraction * 20).floor();
+          if (bucket != lastBucket || received >= total) {
+            lastBucket = bucket;
+            progress.value = fraction;
+          }
+        },
+      );
+    } finally {
+      if (navigator.canPop()) navigator.pop();
+      progress.dispose();
+    }
+
     await checker.installApk(apk);
+    _snack(messenger, 'Opening system installer…');
   } catch (error) {
-    if (!context.mounted) return;
-    final message = error is PlatformException
-        ? (error.message ?? error.code)
-        : error.toString();
-    messenger?.showSnackBar(SnackBar(content: Text('Update failed: $message')));
+    _snack(messenger, 'Update failed: ${formatUpdateFailure(error)}');
   } finally {
     checker.close();
   }

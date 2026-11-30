@@ -11,6 +11,10 @@ const _ink = Color(0xff111111);
 const _paper = Color(0xffffffff);
 const _hairline = Color(0xff111111);
 
+/// When true, shows the Android update block even off-device (widget tests).
+@visibleForTesting
+bool debugShowAndroidUpdateUi = false;
+
 /// Full-page Settings reached from the library (or connect) gear.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -117,11 +121,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (mounted) setState(() => _idleMinutes = minutes);
               },
             ),
-          if (Platform.isAndroid) ...[
+          if (Platform.isAndroid || debugShowAndroidUpdateUi) ...[
             const SizedBox(height: 28),
             Text('App updates', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            const Text('Checks GitHub Releases for a newer mobile-v APK.'),
+            const Text(
+              'Checks GitHub Releases for a newer mobile-v APK. '
+              'Stay on this page while it runs. If Android refuses an update, '
+              'uninstall Shelf once and install again.',
+            ),
             const SizedBox(height: 12),
             OutlinedButton(
               onPressed: () => runAndroidUpdateCheck(context),
