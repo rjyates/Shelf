@@ -58,7 +58,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Piranesi'), findsOneWidget);
+    // Dense filter chrome + 2× text can push the first card below the fold.
+    final title = find.text('Piranesi', skipOffstage: false);
+    expect(title, findsOneWidget);
+    await tester.ensureVisible(title);
+    await tester.pumpAndSettle();
     expect(find.text('Add book'), findsOneWidget);
     expect(find.byTooltip('Import EPUB'), findsNothing);
     expect(tester.takeException(), isNull);

@@ -889,6 +889,53 @@ pub(super) async fn import(State(state): State<AppState>, request: Request) -> A
         .into_response())
 }
 
+/// Delete one owned book + spilled files (same tables as the DELETE /books/:id handler).
+pub(crate) fn delete_owned_book(
+    db: &mut Connection,
+    user: i64,
+    id: i64,
+    data_dir: &std::path::Path,
+) -> ApiResult<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let owned: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM books WHERE id=? AND user_id=?)",
+        params![id, user],
+        |r| r.get(0),
+    )?;
+    if !owned {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Book not found."));
+    }
+    let paths: (Option<String>, Option<String>) = tx
+        .query_row(
+            "SELECT storage_path,source_path FROM epub_files WHERE book_id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+    tx.execute(
+        "DELETE FROM bookmarks WHERE book_id=? AND user_id=?",
+        params![id, user],
+    )?;
+    tx.execute(
+        "DELETE FROM annotations WHERE book_id=? AND user_id=?",
+        params![id, user],
+    )?;
+    tx.execute(
+        "DELETE FROM reader_preferences WHERE book_id=? AND user_id=?",
+        params![id, user],
+    )?;
+    tx.execute("DELETE FROM epub_files WHERE book_id=?", [id])?;
+    tx.execute(
+        "DELETE FROM books WHERE id=? AND user_id=?",
+        params![id, user],
+    )?;
+    tx.commit()?;
+    remove_book_file(data_dir, paths.0.as_deref());
+    remove_book_file(data_dir, paths.1.as_deref());
+    Ok(())
+}
+
 pub(super) async fn delete_book(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -898,43 +945,7 @@ pub(super) async fn delete_book(
     state
         .db(move |db| {
             let user = authenticate(db, &headers)?;
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let owned: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM books WHERE id=? AND user_id=?)",
-                params![id, user],
-                |r| r.get(0),
-            )?;
-            if !owned {
-                return Err(ApiError(StatusCode::NOT_FOUND, "Book not found."));
-            }
-            let paths: (Option<String>, Option<String>) = tx
-                .query_row(
-                    "SELECT storage_path,source_path FROM epub_files WHERE book_id=?",
-                    [id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-                .unwrap_or((None, None));
-            tx.execute(
-                "DELETE FROM bookmarks WHERE book_id=? AND user_id=?",
-                params![id, user],
-            )?;
-            tx.execute(
-                "DELETE FROM annotations WHERE book_id=? AND user_id=?",
-                params![id, user],
-            )?;
-            tx.execute(
-                "DELETE FROM reader_preferences WHERE book_id=? AND user_id=?",
-                params![id, user],
-            )?;
-            tx.execute("DELETE FROM epub_files WHERE book_id=?", [id])?;
-            tx.execute(
-                "DELETE FROM books WHERE id=? AND user_id=?",
-                params![id, user],
-            )?;
-            tx.commit()?;
-            remove_book_file(&data_dir, paths.0.as_deref());
-            remove_book_file(&data_dir, paths.1.as_deref());
+            delete_owned_book(db, user, id, &data_dir)?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await

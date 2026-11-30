@@ -467,6 +467,7 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
     );
     let _ = db.execute_batch("CREATE INDEX IF NOT EXISTS books_merged_into ON books(merged_into)");
     let _ = db.execute_batch("ALTER TABLE epub_files ADD COLUMN original_filename TEXT");
+    let _ = db.execute_batch("ALTER TABLE epub_files ADD COLUMN library_path TEXT");
     // Backfill finished from progress for libraries that only had % / pages.
     let _ = db.execute_batch(
         "UPDATE books SET reading_status='finished'

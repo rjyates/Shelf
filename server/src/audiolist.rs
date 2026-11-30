@@ -119,13 +119,20 @@ fn is_safe_rel_file(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
-/// `#EXTINF` / filename pattern `… 01 (43).mp3` → shared album key for heuristic grouping.
+/// Filename part marker → `(index, total)`.
+/// `total == 0` means Bindery `Part NN` (unknown total; consecutive parts decide).
 fn part_index_total(name: &str) -> Option<(u32, u32)> {
     let stem = Path::new(name).file_stem()?.to_str()?;
-    // Match trailing " NN (TT)" before optional junk.
+    if let Some(nn_tt) = part_index_nn_tt(stem) {
+        return Some(nn_tt);
+    }
+    part_index_part_nn(stem)
+}
+
+/// Trailing ` NN (TT)` (e.g. Words of Radiance 01 (43)).
+fn part_index_nn_tt(stem: &str) -> Option<(u32, u32)> {
     let bytes = stem.as_bytes();
     let mut i = bytes.len();
-    // … (TT)
     if i < 4 || bytes[i - 1] != b')' {
         return None;
     }
@@ -159,31 +166,83 @@ fn part_index_total(name: &str) -> Option<(u32, u32)> {
     Some((index, total))
 }
 
+/// Bindery `… - Part NN` (total unknown → 0).
+fn part_index_part_nn(stem: &str) -> Option<(u32, u32)> {
+    let lower = stem.to_ascii_lowercase();
+    let marker = " - part ";
+    let pos = lower.rfind(marker)?;
+    let after = stem[pos + marker.len()..].trim();
+    if after.is_empty() || !after.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let index: u32 = after.parse().ok()?;
+    if index == 0 {
+        return None;
+    }
+    Some((index, 0))
+}
+
 fn strip_part_suffix(stem: &str) -> String {
     if let Some((index, total)) = part_index_total(&format!("{stem}.mp3")) {
-        let suffix = format!(" {index:02} ({total})");
-        let alt = format!(" {index} ({total})");
-        if let Some(prefix) = stem
-            .strip_suffix(&suffix)
-            .or_else(|| stem.strip_suffix(&alt))
-        {
-            return prefix.trim().to_string();
-        }
-        // Non-padded index in stem.
-        let suffix2 = format!(" {index} ({total})");
-        if let Some(prefix) = stem.strip_suffix(&suffix2) {
-            return prefix.trim().to_string();
+        if total == 0 {
+            let padded = format!(" - Part {index:02}");
+            let plain = format!(" - Part {index}");
+            if let Some(prefix) = stem
+                .strip_suffix(&padded)
+                .or_else(|| stem.strip_suffix(&plain))
+                .or_else(|| {
+                    let lower = stem.to_ascii_lowercase();
+                    let needle = format!(" - part {index:02}");
+                    let needle2 = format!(" - part {index}");
+                    if lower.ends_with(&needle) {
+                        Some(&stem[..stem.len() - needle.len()])
+                    } else if lower.ends_with(&needle2) {
+                        Some(&stem[..stem.len() - needle2.len()])
+                    } else {
+                        None
+                    }
+                })
+            {
+                return prefix.trim().to_string();
+            }
+        } else {
+            let suffix = format!(" {index:02} ({total})");
+            let alt = format!(" {index} ({total})");
+            if let Some(prefix) = stem
+                .strip_suffix(&suffix)
+                .or_else(|| stem.strip_suffix(&alt))
+            {
+                return prefix.trim().to_string();
+            }
         }
     }
     stem.to_string()
 }
 
+fn parts_are_complete(total: u32, parts: &[(u32, String)]) -> bool {
+    if parts.len() < 2 {
+        return false;
+    }
+    let mut idxs: Vec<u32> = parts.iter().map(|(i, _)| *i).collect();
+    idxs.sort_unstable();
+    idxs.dedup();
+    if idxs.len() != parts.len() || idxs[0] != 1 {
+        return false;
+    }
+    if total == 0 {
+        idxs.windows(2).all(|w| w[1] == w[0] + 1)
+    } else {
+        parts.len() as u32 == total && idxs.windows(2).all(|w| w[1] == w[0] + 1)
+    }
+}
+
+/// Bindery / Shelf M3U stems are `Title - Author` (last ` - ` is the author).
 fn title_author_from_stem(stem: &str) -> (String, String) {
     let cleaned = stem.replace('_', " ");
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some((author, title)) = cleaned.split_once(" - ") {
-        let author = author.trim();
-        let title = title.trim();
+    if let Some(pos) = cleaned.rfind(" - ") {
+        let title = cleaned[..pos].trim();
+        let author = cleaned[pos + 3..].trim();
         if !author.is_empty() && !title.is_empty() {
             return (title.to_string(), author.to_string());
         }
@@ -367,7 +426,7 @@ pub(crate) fn from_part_heuristic(dir: &Path) -> ApiResult<(AudiolistDoc, String
 
     let chosen = by_key
         .into_iter()
-        .filter(|((_, total), parts)| parts.len() >= 2 && parts.len() as u32 == *total)
+        .filter(|((_, total), parts)| parts_are_complete(*total, parts))
         .max_by_key(|(_, parts)| parts.len());
 
     let (stem_for_title, mut ordered_files) = if let Some(((stem, _), mut parts)) = chosen {
@@ -546,7 +605,11 @@ pub(crate) fn ingest(
             cover_mime,
             FORMAT,
             storage_path,
-            format!("{}.m3u", title),
+            if author.trim().is_empty() {
+                format!("{title}.m3u")
+            } else {
+                format!("{title} - {}.m3u", author.trim())
+            },
         ],
     )?;
     tx.commit()?;
@@ -670,9 +733,58 @@ subdir/Brandon Sanderson - Words of Radiance 03 (43).mp3
     }
 
     #[test]
+    fn part_index_total_parses_bindery_part_nn() {
+        assert_eq!(
+            part_index_total("Edgedancer - Brandon Sanderson - Part 01.mp3"),
+            Some((1, 0))
+        );
+        assert_eq!(
+            part_index_total("Edgedancer - Brandon Sanderson - Part 6.mp3"),
+            Some((6, 0))
+        );
+        assert_eq!(part_index_total("Edgedancer - Brandon Sanderson.mp3"), None);
+        assert_eq!(
+            strip_part_suffix("Edgedancer - Brandon Sanderson - Part 01"),
+            "Edgedancer - Brandon Sanderson"
+        );
+    }
+
+    #[test]
+    fn from_part_heuristic_groups_bindery_part_nn() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mp3 = {
+            let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+            b.extend(std::iter::repeat_n(0u8, 64));
+            b
+        };
+        for i in 1..=3 {
+            std::fs::write(
+                dir.join(format!("Edgedancer - Brandon Sanderson - Part {i:02}.mp3")),
+                &mp3,
+            )
+            .unwrap();
+        }
+        let (doc, _title, _author) = from_part_heuristic(dir).unwrap();
+        assert_eq!(doc.tracks.len(), 3);
+        assert_eq!(
+            doc.tracks[0].file,
+            "Edgedancer - Brandon Sanderson - Part 01.mp3"
+        );
+        assert_eq!(
+            doc.tracks[2].file,
+            "Edgedancer - Brandon Sanderson - Part 03.mp3"
+        );
+    }
+
+    #[test]
     fn title_author_split() {
-        let (title, author) = title_author_from_stem("Brandon Sanderson - Words of Radiance");
-        assert_eq!(title, "Words of Radiance");
+        let (title, author) = title_author_from_stem("Edgedancer - Brandon Sanderson");
+        assert_eq!(title, "Edgedancer");
+        assert_eq!(author, "Brandon Sanderson");
+        // Last ` - ` is author so dashed titles keep their prefix.
+        let (title, author) = title_author_from_stem("Something - Subtitle - Brandon Sanderson");
+        assert_eq!(title, "Something - Subtitle");
         assert_eq!(author, "Brandon Sanderson");
     }
 }

@@ -9,9 +9,20 @@ use tower::ServiceExt;
 /// `SHELF_LIBRARY_ROOTS` is process-wide — unique temp paths alone do not
 /// prevent parallel scan tests from overwriting each other.
 async fn lock_library_roots(root: &std::path::Path) -> tokio::sync::MutexGuard<'static, ()> {
+    lock_library_roots_multi(&[root]).await
+}
+
+async fn lock_library_roots_multi(
+    roots: &[&std::path::Path],
+) -> tokio::sync::MutexGuard<'static, ()> {
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let guard = LOCK.lock().await;
-    std::env::set_var("SHELF_LIBRARY_ROOTS", root);
+    let joined = roots
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(":");
+    std::env::set_var("SHELF_LIBRARY_ROOTS", joined);
     guard
 }
 
@@ -1983,6 +1994,107 @@ async fn library_scan_imports_then_duplicates() {
 }
 
 #[tokio::test]
+async fn library_scan_prunes_missing_library_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("libroot");
+    std::fs::create_dir_all(&root).unwrap();
+    let keep = root.join("keep.epub");
+    let gone = root.join("gone.pdf");
+    std::fs::write(&keep, sample_epub(false)).unwrap();
+    std::fs::write(&gone, sample_pdf()).unwrap();
+    let _roots = lock_library_roots(&root).await;
+    let app = shelf_server::app(temp.path().join("scan-prune.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, first) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["imported"], 2, "{first}");
+    // Upload with no library_path must survive prune (distinct digest).
+    let upload = upload(&app, sample_epub_with_media_overlay(), Some(&token)).await;
+    assert!(upload.0.is_success(), "{upload:?}");
+    std::fs::remove_file(&gone).unwrap();
+    let (status, second) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["pruned"], 1, "{second}");
+    let books = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    assert_eq!(books.as_array().unwrap().len(), 2, "{books}");
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
+async fn library_scan_empty_body_visits_every_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let books = temp.path().join("books");
+    let audio = temp.path().join("audiobooks");
+    std::fs::create_dir_all(&books).unwrap();
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(books.join("ebook.epub"), sample_epub(false)).unwrap();
+    // Minimal MPEG so audio ingest accepts the file.
+    let mp3 = {
+        let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+        b.extend(std::iter::repeat_n(0u8, 64));
+        b
+    };
+    std::fs::write(audio.join("solo.mp3"), &mp3).unwrap();
+    let _roots = lock_library_roots_multi(&[&books, &audio]).await;
+    let app = shelf_server::app(temp.path().join("scan-dual.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, empty) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["imported"], 2, "{empty}");
+    assert_eq!(empty["scanned"], 2, "{empty}");
+    let (status, one) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({"root": audio.to_str().unwrap()}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["imported"], 0, "{one}");
+    assert_eq!(one["duplicates"], 1, "{one}");
+    assert_eq!(one["scanned"], 1, "{one}");
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
 async fn library_scan_groups_m3u_split_audiobook() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("libroot");
@@ -1997,21 +2109,21 @@ async fn library_scan_groups_m3u_split_audiobook() {
     for i in 1..=3 {
         std::fs::write(
             book_dir.join(format!(
-                "Brandon Sanderson - Words of Radiance {i:02} (3).mp3"
+                "Words of Radiance - Brandon Sanderson {i:02} (3).mp3"
             )),
             &mp3,
         )
         .unwrap();
     }
     std::fs::write(
-        book_dir.join("Brandon Sanderson - Words of Radiance.m3u"),
+        book_dir.join("Words of Radiance - Brandon Sanderson.m3u"),
         "#EXTM3U
 #EXTINF:10,Part 1
-Brandon Sanderson - Words of Radiance 01 (3).mp3
+Words of Radiance - Brandon Sanderson 01 (3).mp3
 #EXTINF:10,Part 2
-Brandon Sanderson - Words of Radiance 02 (3).mp3
+Words of Radiance - Brandon Sanderson 02 (3).mp3
 #EXTINF:10,Part 3
-Brandon Sanderson - Words of Radiance 03 (3).mp3
+Words of Radiance - Brandon Sanderson 03 (3).mp3
 ",
     )
     .unwrap();
@@ -2048,6 +2160,75 @@ Brandon Sanderson - Words of Radiance 03 (3).mp3
         .collect();
     assert_eq!(audio.len(), 1, "{books}");
     assert_eq!(audio[0]["title"], "Words of Radiance");
+    assert_eq!(audio[0]["author"], "Brandon Sanderson");
+    let id = audio[0]["id"].as_i64().unwrap();
+    let manifest = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{id}/manifest"),
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(
+        manifest["assets"].as_array().unwrap().len(),
+        3,
+        "{manifest}"
+    );
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
+async fn library_scan_groups_bindery_part_nn() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("libroot");
+    let book_dir = root.join("Edgedancer");
+    std::fs::create_dir_all(&book_dir).unwrap();
+    let mp3 = {
+        let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+        b.extend(std::iter::repeat_n(0u8, 64));
+        b
+    };
+    for i in 1..=3 {
+        std::fs::write(
+            book_dir.join(format!("Edgedancer - Brandon Sanderson - Part {i:02}.mp3")),
+            &mp3,
+        )
+        .unwrap();
+    }
+    let _roots = lock_library_roots(&root).await;
+    let app = shelf_server::app(temp.path().join("scan-part-nn.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, first) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({"root": root.to_str().unwrap()}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["imported"], 1, "{first}");
+    assert!(first["failed"].as_array().unwrap().is_empty(), "{first}");
+    let books = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    let audio: Vec<_> = books
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["format"] == "audiolist")
+        .collect();
+    assert_eq!(audio.len(), 1, "{books}");
+    assert_eq!(audio[0]["title"], "Edgedancer");
     assert_eq!(audio[0]["author"], "Brandon Sanderson");
     let id = audio[0]["id"].as_i64().unwrap();
     let manifest = call(

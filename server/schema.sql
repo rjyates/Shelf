@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS epub_files (
   source_path TEXT,
   -- Original upload basename from x-shelf-filename / scan path (display only).
   original_filename TEXT,
+  -- Absolute path under SHELF_LIBRARY_ROOTS for folder-scan imports; NULL for uploads.
+  library_path TEXT,
   -- AAX → M4B job: pending/running/failed/ready; NULL for non-AAX books.
   conversion_status TEXT CHECK(conversion_status IS NULL OR conversion_status IN ('pending','running','failed','ready')),
   conversion_error TEXT,

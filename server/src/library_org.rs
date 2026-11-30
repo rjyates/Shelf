@@ -549,26 +549,8 @@ fn collect_scan_files(root: &FsPath, cap: usize) -> Vec<std::path::PathBuf> {
     out
 }
 
-pub(super) async fn library_scan(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(value): Json<ScanRequest>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let user = state
-        .db({
-            let headers = headers.clone();
-            move |db| authenticate(db, &headers)
-        })
-        .await?;
-    let allowed = resolve_library_roots(&state.data_dir);
-    if allowed.is_empty() {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "No library roots are configured.",
-        ));
-    }
-    let requested = value.root.clone().unwrap_or_else(|| allowed[0].clone());
-    let requested_path = FsPath::new(&requested);
+fn canonicalize_allowed_scan_path(requested: &str, allowed: &[String]) -> ApiResult<PathBuf> {
+    let requested_path = FsPath::new(requested);
     // Reject relative escape components before canonicalize.
     if requested_path
         .components()
@@ -597,34 +579,54 @@ pub(super) async fn library_scan(
             "Scan path is outside the allowed library roots.",
         ));
     }
+    Ok(canon)
+}
+
+struct ScanAccum {
+    scanned: u64,
+    imported: u64,
+    duplicates: u64,
+    failed: Vec<serde_json::Value>,
+    convert_ids: Vec<i64>,
+}
+
+/// Ingest one library root (split audiolist bundles, then leftover files).
+async fn scan_one_library_root(state: &AppState, user: i64, canon: &FsPath, accum: &mut ScanAccum) {
     // Group split audiobooks (M3U / NN (N) parts) before per-file ingest so each
     // track is not imported as its own book.
-    let bundles = audiolist::discover_in_tree(&canon, SCAN_FILE_CAP);
+    let bundles = audiolist::discover_in_tree(canon, SCAN_FILE_CAP);
     let mut consumed: HashSet<PathBuf> = HashSet::new();
     for (_, _, _, paths) in &bundles {
         consumed.extend(paths.iter().cloned());
     }
 
-    let files = collect_scan_files(&canon, SCAN_FILE_CAP);
+    let files = collect_scan_files(canon, SCAN_FILE_CAP);
     let data_dir = state.data_dir.clone();
-    let mut scanned = 0u64;
-    let mut imported = 0u64;
-    let mut duplicates = 0u64;
-    let mut failed = Vec::new();
-    let mut convert_ids = Vec::new();
 
     for (doc, title, author, _) in bundles {
-        scanned += 1;
+        accum.scanned += 1;
         let label = format!("{title} ({author})");
+        let library_path = doc.base.clone();
         let data_dir = data_dir.clone();
         match state
             .db(move |db| audiolist::ingest(db, user, &doc, &title, &author, &data_dir))
             .await
         {
-            Ok((_, true)) => duplicates += 1,
-            Ok((_, false)) => imported += 1,
+            Ok((_, true)) => accum.duplicates += 1,
+            Ok((id, false)) => {
+                accum.imported += 1;
+                let _ = state
+                    .db(move |db| {
+                        db.execute(
+                            "UPDATE epub_files SET library_path=? WHERE book_id=?",
+                            params![library_path, id],
+                        )?;
+                        Ok(())
+                    })
+                    .await;
+            }
             Err(ApiError(_, msg)) => {
-                failed.push(serde_json::json!({
+                accum.failed.push(serde_json::json!({
                     "path": label,
                     "error": msg
                 }));
@@ -637,12 +639,12 @@ pub(super) async fn library_scan(
         if consumed.contains(&path_canon) {
             continue;
         }
-        scanned += 1;
+        accum.scanned += 1;
         let path_str = path.to_string_lossy().into_owned();
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(_) => {
-                failed.push(serde_json::json!({
+                accum.failed.push(serde_json::json!({
                     "path": path_str,
                     "error": "Could not read file."
                 }));
@@ -651,39 +653,175 @@ pub(super) async fn library_scan(
         };
         let filename = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         let data_dir = data_dir.clone();
+        let library_path = path_canon.to_string_lossy().into_owned();
         match state
             .db(move |db| epub::ingest_bytes(db, user, &bytes, filename.as_deref(), &data_dir))
             .await
         {
             Ok(result) => {
                 if result.duplicate {
-                    duplicates += 1;
+                    accum.duplicates += 1;
                 } else {
-                    imported += 1;
+                    accum.imported += 1;
                     if let Some(id) = result.convert_id {
-                        convert_ids.push(id);
+                        accum.convert_ids.push(id);
                     }
+                    let id = result.id;
+                    let _ = state
+                        .db(move |db| {
+                            db.execute(
+                                "UPDATE epub_files SET library_path=? WHERE book_id=?",
+                                params![library_path, id],
+                            )?;
+                            Ok(())
+                        })
+                        .await;
                 }
             }
             Err(ApiError(_, msg)) => {
-                failed.push(serde_json::json!({
+                accum.failed.push(serde_json::json!({
                     "path": path_str,
                     "error": msg
                 }));
             }
         }
     }
-    for id in convert_ids {
+}
+
+fn path_under_any_root(path: &FsPath, roots: &[PathBuf]) -> bool {
+    roots
+        .iter()
+        .any(|root| path == root.as_path() || path.starts_with(root))
+}
+
+fn audiolist_all_tracks_missing(db: &Connection, book_id: i64, data_dir: &FsPath) -> bool {
+    let row: Option<(Vec<u8>, Option<String>)> = db
+        .query_row(
+            "SELECT content, storage_path FROM epub_files WHERE book_id=? AND format='audiolist'",
+            [book_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((inline, storage)) = row else {
+        return false;
+    };
+    let Ok(bytes) = load_book_bytes(data_dir, inline, storage) else {
+        return true;
+    };
+    let Ok(doc) = audiolist::parse_doc(&bytes) else {
+        return true;
+    };
+    if doc.tracks.is_empty() {
+        return true;
+    }
+    doc.tracks
+        .iter()
+        .all(|t| !FsPath::new(&doc.base).join(&t.file).is_file())
+}
+
+/// Drop catalogue rows whose recorded library path (or audiolist tracks) vanished.
+fn prune_missing_library_books(
+    db: &mut Connection,
+    user: i64,
+    roots: &[PathBuf],
+    data_dir: &FsPath,
+) -> ApiResult<u64> {
+    let mut stmt = db.prepare(
+        "SELECT b.id, f.format, f.library_path
+         FROM books b JOIN epub_files f ON f.book_id=b.id
+         WHERE b.user_id=? AND f.library_path IS NOT NULL AND trim(f.library_path) != ''",
+    )?;
+    let rows: Vec<(i64, String, String)> = stmt
+        .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    let mut pruned = 0u64;
+    for (id, format, library_path) in rows {
+        let path = FsPath::new(&library_path);
+        if !path_under_any_root(path, roots) {
+            continue;
+        }
+        let missing = if format == audiolist::FORMAT {
+            !path.exists() || audiolist_all_tracks_missing(db, id, data_dir)
+        } else {
+            !path.exists()
+        };
+        if missing {
+            epub::delete_owned_book(db, user, id, data_dir)?;
+            pruned += 1;
+        }
+    }
+    Ok(pruned)
+}
+
+pub(super) async fn library_scan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(value): Json<ScanRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = state
+        .db({
+            let headers = headers.clone();
+            move |db| authenticate(db, &headers)
+        })
+        .await?;
+    let allowed = resolve_library_roots(&state.data_dir);
+    if allowed.is_empty() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "No library roots are configured.",
+        ));
+    }
+    // Empty / omitted root → every allowed root (Settings Scan). Explicit root → one.
+    let roots: Vec<PathBuf> = match value.root.as_deref() {
+        Some(requested) => vec![canonicalize_allowed_scan_path(requested, &allowed)?],
+        None => {
+            let mut out = Vec::new();
+            for root in &allowed {
+                if let Ok(canon) = FsPath::new(root).canonicalize() {
+                    out.push(canon);
+                }
+            }
+            if out.is_empty() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "Scan path could not be resolved.",
+                ));
+            }
+            out
+        }
+    };
+
+    let mut accum = ScanAccum {
+        scanned: 0,
+        imported: 0,
+        duplicates: 0,
+        failed: Vec::new(),
+        convert_ids: Vec::new(),
+    };
+    for root in &roots {
+        scan_one_library_root(&state, user, root, &mut accum).await;
+    }
+    let data_dir = state.data_dir.clone();
+    let roots_for_prune = roots.clone();
+    let pruned = state
+        .db(move |db| prune_missing_library_books(db, user, &roots_for_prune, &data_dir))
+        .await?;
+    for id in accum.convert_ids {
         aax::spawn_convert(state.clone(), id);
     }
-    if imported > 0 {
+    if accum.imported > 0 {
         crate::metadata::kick(state.clone());
     }
     Ok(Json(serde_json::json!({
-        "scanned": scanned,
-        "imported": imported,
-        "duplicates": duplicates,
-        "failed": failed,
+        "scanned": accum.scanned,
+        "imported": accum.imported,
+        "duplicates": accum.duplicates,
+        "pruned": pruned,
+        "failed": accum.failed,
     })))
 }
 

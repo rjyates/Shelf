@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -237,5 +238,68 @@ class AndroidUpdateChecker {
       throw UnsupportedError('APK install is Android-only');
     }
     await _channel.invokeMethod<void>('installApk', {'path': apk.path});
+  }
+}
+
+/// Settings / Connect: check GitHub for a newer `mobile-v*` APK and install.
+Future<void> runAndroidUpdateCheck(BuildContext context) async {
+  if (!Platform.isAndroid) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final checker = AndroidUpdateChecker();
+  try {
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Checking for updates…')),
+    );
+    final installed = await checker.installedVersion();
+    final latest = await checker.fetchLatest();
+    if (!context.mounted) return;
+    if (latest == null) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('No mobile release found on GitHub.')),
+      );
+      return;
+    }
+    final current = installed?.versionName ?? '';
+    if (current.isNotEmpty && !isNewerSemver(latest.version, current)) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('You are on the latest version ($current).')),
+      );
+      return;
+    }
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Update to ${latest.version}?'),
+        content: Text(
+          current.isEmpty
+              ? 'Download and install ${latest.tag} from GitHub Releases.'
+              : 'Installed $current → ${latest.version}. Shelf downloads the APK, verifies the checksum when present, then opens the system installer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Download'),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !context.mounted) return;
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Downloading update…')),
+    );
+    final apk = await checker.downloadApk(latest);
+    await checker.installApk(apk);
+  } catch (error) {
+    if (!context.mounted) return;
+    final message = error is PlatformException
+        ? (error.message ?? error.code)
+        : error.toString();
+    messenger?.showSnackBar(SnackBar(content: Text('Update failed: $message')));
+  } finally {
+    checker.close();
   }
 }
