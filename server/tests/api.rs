@@ -1994,6 +1994,56 @@ async fn library_scan_imports_then_duplicates() {
 }
 
 #[tokio::test]
+async fn library_scan_prunes_missing_library_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("libroot");
+    std::fs::create_dir_all(&root).unwrap();
+    let keep = root.join("keep.epub");
+    let gone = root.join("gone.pdf");
+    std::fs::write(&keep, sample_epub(false)).unwrap();
+    std::fs::write(&gone, sample_pdf()).unwrap();
+    let _roots = lock_library_roots(&root).await;
+    let app = shelf_server::app(temp.path().join("scan-prune.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, first) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["imported"], 2, "{first}");
+    // Upload with no library_path must survive prune (distinct digest).
+    let upload = upload(&app, sample_epub_with_media_overlay(), Some(&token)).await;
+    assert!(upload.0.is_success(), "{upload:?}");
+    std::fs::remove_file(&gone).unwrap();
+    let (status, second) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["pruned"], 1, "{second}");
+    let books = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    assert_eq!(books.as_array().unwrap().len(), 2, "{books}");
+    std::env::remove_var("SHELF_LIBRARY_ROOTS");
+}
+
+#[tokio::test]
 async fn library_scan_empty_body_visits_every_root() {
     let temp = tempfile::tempdir().unwrap();
     let books = temp.path().join("books");

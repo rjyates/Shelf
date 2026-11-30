@@ -614,13 +614,25 @@ async fn scan_one_library_root(
     for (doc, title, author, _) in bundles {
         accum.scanned += 1;
         let label = format!("{title} ({author})");
+        let library_path = doc.base.clone();
         let data_dir = data_dir.clone();
         match state
             .db(move |db| audiolist::ingest(db, user, &doc, &title, &author, &data_dir))
             .await
         {
             Ok((_, true)) => accum.duplicates += 1,
-            Ok((_, false)) => accum.imported += 1,
+            Ok((id, false)) => {
+                accum.imported += 1;
+                let _ = state
+                    .db(move |db| {
+                        db.execute(
+                            "UPDATE epub_files SET library_path=? WHERE book_id=?",
+                            params![library_path, id],
+                        )?;
+                        Ok(())
+                    })
+                    .await;
+            }
             Err(ApiError(_, msg)) => {
                 accum.failed.push(serde_json::json!({
                     "path": label,
@@ -649,6 +661,7 @@ async fn scan_one_library_root(
         };
         let filename = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         let data_dir = data_dir.clone();
+        let library_path = path_canon.to_string_lossy().into_owned();
         match state
             .db(move |db| epub::ingest_bytes(db, user, &bytes, filename.as_deref(), &data_dir))
             .await
@@ -661,6 +674,16 @@ async fn scan_one_library_root(
                     if let Some(id) = result.convert_id {
                         accum.convert_ids.push(id);
                     }
+                    let id = result.id;
+                    let _ = state
+                        .db(move |db| {
+                            db.execute(
+                                "UPDATE epub_files SET library_path=? WHERE book_id=?",
+                                params![library_path, id],
+                            )?;
+                            Ok(())
+                        })
+                        .await;
                 }
             }
             Err(ApiError(_, msg)) => {
@@ -671,6 +694,75 @@ async fn scan_one_library_root(
             }
         }
     }
+}
+
+fn path_under_any_root(path: &FsPath, roots: &[PathBuf]) -> bool {
+    roots
+        .iter()
+        .any(|root| path == root.as_path() || path.starts_with(root))
+}
+
+fn audiolist_all_tracks_missing(db: &Connection, book_id: i64, data_dir: &FsPath) -> bool {
+    let row: Option<(Vec<u8>, Option<String>)> = db
+        .query_row(
+            "SELECT content, storage_path FROM epub_files WHERE book_id=? AND format='audiolist'",
+            [book_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((inline, storage)) = row else {
+        return false;
+    };
+    let Ok(bytes) = load_book_bytes(data_dir, inline, storage) else {
+        return true;
+    };
+    let Ok(doc) = audiolist::parse_doc(&bytes) else {
+        return true;
+    };
+    if doc.tracks.is_empty() {
+        return true;
+    }
+    doc.tracks
+        .iter()
+        .all(|t| !FsPath::new(&doc.base).join(&t.file).is_file())
+}
+
+/// Drop catalogue rows whose recorded library path (or audiolist tracks) vanished.
+fn prune_missing_library_books(
+    db: &mut Connection,
+    user: i64,
+    roots: &[PathBuf],
+    data_dir: &FsPath,
+) -> ApiResult<u64> {
+    let mut stmt = db.prepare(
+        "SELECT b.id, f.format, f.library_path
+         FROM books b JOIN epub_files f ON f.book_id=b.id
+         WHERE b.user_id=? AND f.library_path IS NOT NULL AND trim(f.library_path) != ''",
+    )?;
+    let rows: Vec<(i64, String, String)> = stmt
+        .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    drop(stmt);
+    let mut pruned = 0u64;
+    for (id, format, library_path) in rows {
+        let path = FsPath::new(&library_path);
+        if !path_under_any_root(path, roots) {
+            continue;
+        }
+        let missing = if format == audiolist::FORMAT {
+            !path.exists() || audiolist_all_tracks_missing(db, id, data_dir)
+        } else {
+            !path.exists()
+        };
+        if missing {
+            epub::delete_owned_book(db, user, id, data_dir)?;
+            pruned += 1;
+        }
+    }
+    Ok(pruned)
 }
 
 pub(super) async fn library_scan(
@@ -721,6 +813,11 @@ pub(super) async fn library_scan(
     for root in &roots {
         scan_one_library_root(&state, user, root, &mut accum).await;
     }
+    let data_dir = state.data_dir.clone();
+    let roots_for_prune = roots.clone();
+    let pruned = state
+        .db(move |db| prune_missing_library_books(db, user, &roots_for_prune, &data_dir))
+        .await?;
     for id in accum.convert_ids {
         aax::spawn_convert(state.clone(), id);
     }
@@ -731,6 +828,7 @@ pub(super) async fn library_scan(
         "scanned": accum.scanned,
         "imported": accum.imported,
         "duplicates": accum.duplicates,
+        "pruned": pruned,
         "failed": accum.failed,
     })))
 }
