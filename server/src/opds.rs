@@ -105,6 +105,7 @@ fn file_mime(format: &str) -> &'static str {
         "ogg" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
         "audiozip" => "application/zip",
+        "audiolist" => "application/vnd.shelf.audiolist+json",
         _ => "application/octet-stream",
     }
 }

@@ -33,6 +33,8 @@ unicode-normalization = "0.1"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 # OPDS Basic auth credentials (M12 slice 7).
 base64 = "0.22"
+# LAN discovery for SHELFos / clients (mDNS `_shelf._tcp`).
+mdns-sd = "0.13"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

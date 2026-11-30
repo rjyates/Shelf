@@ -341,6 +341,7 @@ function isAudio(book) {
     book.format === "ogg" ||
     book.format === "flac" ||
     book.format === "audiozip" ||
+    book.format === "audiolist" ||
     book.format === "aax"
   );
 }

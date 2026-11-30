@@ -1037,6 +1037,10 @@ pub(super) async fn source_file(
                 "ogg" => ("audio/ogg", "inline; filename=book.ogg"),
                 "flac" => ("audio/flac", "inline; filename=book.flac"),
                 "audiozip" => ("application/zip", "attachment; filename=audiobook.zip"),
+                "audiolist" => (
+                    "application/vnd.shelf.audiolist+json",
+                    "attachment; filename=audiobook.json",
+                ),
                 "aax" => ("audio/vnd.audible.aax", "attachment; filename=book.aax"),
                 _ => ("application/epub+zip", "attachment; filename=book.epub"),
             };

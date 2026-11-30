@@ -6,6 +6,13 @@ services:
     image: ghcr.io/rjyates/shelf-server:latest
     ports:
       - "127.0.0.1:8080:8080"
+    # LAN discovery (mDNS `_shelf._tcp`): Shelf advertises the listen/LAN IP by
+    # default. Inside Docker bridge the container IP is often unknowable to LAN
+    # clients — set SHELF_ADVERTISE_URL to the host LAN URL clients should open,
+    # and prefer network_mode: host (Linux) so multicast reaches the LAN.
+    # environment:
+    #   SHELF_ADVERTISE_URL: http://192.168.1.10:8080
+    #   # SHELF_MDNS: "0"   # disable advertise
     # Optional AAX→M4B: clone https://github.com/inAudible-NG/tables to ./aax-tables
     # environment:
     #   SHELF_AAX_TABLES: /aax-tables

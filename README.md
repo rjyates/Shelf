@@ -74,6 +74,18 @@ docker run --rm -p 127.0.0.1:8080:8080 -v shelf-data:/data shelf-local
 
 The quick start binds to loopback for private setup. To connect a phone, complete account setup locally, then put the server behind an HTTPS reverse proxy and enter that HTTPS address in the app. Set `SHELF_SECURE_COOKIE=true` on the server when using HTTPS. The mobile app rejects remote plain HTTP and never disables certificate validation. Do not expose initial setup on a public address.
 
+### LAN discovery (mDNS)
+
+Shelf advertises itself on the local network as mDNS service **`_shelf._tcp`** (instance `Shelf`, host `shelf.local`) so SHELFos / LAN clients can prefill the server URL. TXT records include `path=/api/v1/opds` and `url=<base>`.
+
+| Situation | What to set |
+| --- | --- |
+| Host process with a real LAN bind, or Compose **`network_mode: host`** | Nothing — Shelf uses the listen address or the primary non-loopback IPv4 |
+| Docker **bridge** (default Compose), where the container IP is useless on the LAN | `SHELF_ADVERTISE_URL=http://<host-lan-ip>:<published-port>` and prefer host networking so multicast reaches the LAN |
+| Disable advertise | `SHELF_MDNS=0` |
+
+Credentials are never advertised. Publish a non-loopback port (not only `127.0.0.1:8080`) if devices on Wi‑Fi must reach the server.
+
 The foundation supports one account. Sessions expire after seven days; signing out revokes that account's sessions on all devices. Mobile sessions stay in memory and require sign-in after the app closes. Sign-in attempts are limited to twenty per minute across the server. Multiple users, persisted mobile sessions, and device management are later milestones.
 
 ## Quick start for Android

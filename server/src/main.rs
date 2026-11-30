@@ -10,6 +10,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Shelf listening on {address}");
+
+    // Keep the daemon alive for the process lifetime; failure only skips advertise.
+    let _mdns = match shelf_server::mdns_advertise::start(address) {
+        Ok(daemon) => Some(daemon),
+        Err(err) => {
+            eprintln!("Shelf mDNS not started: {err}");
+            None
+        }
+    };
+
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

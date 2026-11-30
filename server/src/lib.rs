@@ -3,6 +3,7 @@ mod achievements;
 mod align;
 mod audio_meta;
 mod audiobook;
+mod audiolist;
 mod epub;
 mod epub_package;
 mod hardcover;
@@ -12,6 +13,7 @@ mod kobo_sync;
 mod koreader_sync;
 mod library_health;
 mod library_org;
+pub mod mdns_advertise;
 mod media_overlay;
 mod metadata;
 mod opds;
@@ -239,6 +241,10 @@ fn book_file_mime(format: &str) -> (&'static str, &'static str) {
         "ogg" => ("audio/ogg", "inline; filename=book.ogg"),
         "flac" => ("audio/flac", "inline; filename=book.flac"),
         "audiozip" => ("application/zip", "attachment; filename=audiobook.zip"),
+        "audiolist" => (
+            "application/vnd.shelf.audiolist+json",
+            "attachment; filename=audiobook.json",
+        ),
         _ => ("application/epub+zip", "attachment; filename=book.epub"),
     }
 }
@@ -379,7 +385,7 @@ fn migrate_epub_files_formats(db: &Connection) -> rusqlite::Result<()> {
     let _ = db.execute_batch("ALTER TABLE epub_files ADD COLUMN conversion_status TEXT");
     let _ = db.execute_batch("ALTER TABLE epub_files ADD COLUMN conversion_error TEXT");
     let _ = db.execute_batch("ALTER TABLE epub_files ADD COLUMN chapter_markers TEXT");
-    if sql.contains("'aax'") {
+    if sql.contains("'audiolist'") {
         return Ok(());
     }
     db.execute_batch(
@@ -393,7 +399,7 @@ fn migrate_epub_files_formats(db: &Connection) -> rusqlite::Result<()> {
            cover_mime TEXT,
            position TEXT,
            percentage REAL NOT NULL DEFAULT 0 CHECK(percentage BETWEEN 0 AND 1),
-           format TEXT NOT NULL DEFAULT 'epub' CHECK(format IN ('epub','pdf','cbz','cbr','cb7','djvu','mp3','m4b','opus','ogg','flac','audiozip','aax')),
+           format TEXT NOT NULL DEFAULT 'epub' CHECK(format IN ('epub','pdf','cbz','cbr','cb7','djvu','mp3','m4b','opus','ogg','flac','audiozip','aax','audiolist')),
            source BLOB,
            storage_path TEXT,
            source_path TEXT,
@@ -1125,6 +1131,7 @@ fn map_book_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
                     Some("flac") => "flac",
                     Some("audiozip") => "audiozip",
                     Some("aax") => "aax",
+                    Some("audiolist") => "audiolist",
                     _ => "epub",
                 },
                 digest: digest.unwrap_or_default(),

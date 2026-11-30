@@ -1109,7 +1109,14 @@ pub(super) async fn plugin_catalog(
                             .to_ascii_lowercase();
                         !matches!(
                             fmt.as_str(),
-                            "m4b" | "audiozip" | "aax" | "mp3" | "m4a" | "ogg" | "flac"
+                            "m4b"
+                                | "audiozip"
+                                | "audiolist"
+                                | "aax"
+                                | "mp3"
+                                | "m4a"
+                                | "ogg"
+                                | "flac"
                         )
                     })
                     .collect()

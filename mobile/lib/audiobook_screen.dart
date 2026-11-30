@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -22,6 +23,7 @@ class AudiobookScreen extends StatefulWidget {
     required this.api,
     required this.book,
     this.localFile,
+    this.localTracksDir,
   });
 
   final ShelfApi api;
@@ -29,6 +31,9 @@ class AudiobookScreen extends StatefulWidget {
 
   /// Cached audiobook bytes on device (single file or audio ZIP).
   final File? localFile;
+
+  /// Per-track cache for split-folder `audiolist` (files named `{assetId}.{ext}`).
+  final Directory? localTracksDir;
 
   @override
   State<AudiobookScreen> createState() => _AudiobookScreenState();
@@ -85,8 +90,20 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
     unawaited(_start());
   }
 
+  Future<Map<String, dynamic>> _loadManifest() async {
+    final tracksDir = widget.localTracksDir;
+    if (tracksDir != null) {
+      final cached = File('${tracksDir.path}/manifest.json');
+      if (await cached.exists()) {
+        final decoded = jsonDecode(await cached.readAsString());
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+    }
+    return widget.api.audiobookManifest(widget.book.id);
+  }
+
   Future<void> _start() async {
-    final manifest = await widget.api.audiobookManifest(widget.book.id);
+    final manifest = await _loadManifest();
     final book = manifest['book'];
     if (book is Map) {
       final t = book['title'];
@@ -268,8 +285,23 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
   }
 
   Future<String?> _localPathForAsset(int index) async {
+    final tracksDir = widget.localTracksDir;
+    if (tracksDir != null && await tracksDir.exists()) {
+      final assetId = _assets[index]['assetId']?.toString();
+      if (assetId == null || assetId.isEmpty) return null;
+      await for (final entity in tracksDir.list()) {
+        if (entity is! File) continue;
+        final path = entity.path;
+        final slash = path.lastIndexOf(Platform.pathSeparator);
+        final name = slash < 0 ? path : path.substring(slash + 1);
+        if (name.startsWith('.') || name == 'manifest.json') continue;
+        if (name.startsWith('$assetId.')) return path;
+      }
+      return null;
+    }
     final local = widget.localFile;
     if (local == null || !await local.exists()) return null;
+    if (widget.book.format == 'audiolist') return null;
     if (widget.book.format != 'audiozip') return local.path;
     // Multi-track ZIP: extract the sorted audio member matching asset index.
     final bytes = await local.readAsBytes();

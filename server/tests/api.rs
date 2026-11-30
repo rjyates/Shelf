@@ -1879,6 +1879,90 @@ async fn library_scan_imports_then_duplicates() {
 }
 
 #[tokio::test]
+async fn library_scan_groups_m3u_split_audiobook() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("libroot");
+    let book_dir = root.join("Words of Radiance");
+    std::fs::create_dir_all(&book_dir).unwrap();
+    // Minimal MPEG frame header (sync + layer III) so is_mp3 would pass if ingested alone.
+    let mp3 = {
+        let mut b = vec![0xff, 0xfb, 0x90, 0x00];
+        b.extend(std::iter::repeat_n(0u8, 64));
+        b
+    };
+    for i in 1..=3 {
+        std::fs::write(
+            book_dir.join(format!(
+                "Brandon Sanderson - Words of Radiance {i:02} (3).mp3"
+            )),
+            &mp3,
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        book_dir.join("Brandon Sanderson - Words of Radiance.m3u"),
+        "#EXTM3U
+#EXTINF:10,Part 1
+Brandon Sanderson - Words of Radiance 01 (3).mp3
+#EXTINF:10,Part 2
+Brandon Sanderson - Words of Radiance 02 (3).mp3
+#EXTINF:10,Part 3
+Brandon Sanderson - Words of Radiance 03 (3).mp3
+",
+    )
+    .unwrap();
+    std::fs::write(root.join("sample.epub"), sample_epub(false)).unwrap();
+    std::env::set_var("SHELF_LIBRARY_ROOTS", root.to_str().unwrap());
+    let app = shelf_server::app(temp.path().join("scan-m3u.db")).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, first) = call(
+        &app,
+        "POST",
+        "/api/v1/library/scan",
+        json!({"root": root.to_str().unwrap()}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["imported"], 2, "{first}"); // 1 audiolist + 1 epub
+    assert!(first["failed"].as_array().unwrap().is_empty(), "{first}");
+    let books = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    let audio: Vec<_> = books
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["format"] == "audiolist")
+        .collect();
+    assert_eq!(audio.len(), 1, "{books}");
+    assert_eq!(audio[0]["title"], "Words of Radiance");
+    assert_eq!(audio[0]["author"], "Brandon Sanderson");
+    let id = audio[0]["id"].as_i64().unwrap();
+    let manifest = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{id}/manifest"),
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(
+        manifest["assets"].as_array().unwrap().len(),
+        3,
+        "{manifest}"
+    );
+}
+
+#[tokio::test]
 async fn authenticated_requests_slide_session_idle_window() {
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
