@@ -59,9 +59,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     // Dense filter chrome + 2× text can push the first card below the fold.
+    // Mid-progress books also appear in the Continue strip, so the title is twice.
     final title = find.text('Piranesi', skipOffstage: false);
-    expect(title, findsOneWidget);
-    await tester.ensureVisible(title);
+    expect(title, findsNWidgets(2));
+    expect(find.text('CONTINUE READING', skipOffstage: false), findsOneWidget);
+    await tester.ensureVisible(title.first);
     await tester.pumpAndSettle();
     expect(find.text('Add book'), findsOneWidget);
     expect(find.byTooltip('Import EPUB'), findsNothing);
