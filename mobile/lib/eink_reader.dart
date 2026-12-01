@@ -24,6 +24,26 @@ import 'server_tts_player.dart';
 import 'reading_session.dart';
 import 'sync_outbox.dart';
 
+final List<ReaderFontFamily> _libronFontFamilies = [
+  ReaderFontFamily(
+    name: 'Libron',
+    fallbacks: const ['serif'],
+    faces: const [
+      ReaderFontFace(asset: 'assets/fonts/libron-regular.ttf'),
+      ReaderFontFace(
+        asset: 'assets/fonts/libron-italic.ttf',
+        style: ReaderFontStyle.italic,
+      ),
+      ReaderFontFace(asset: 'assets/fonts/libron-bold.ttf', weight: 700),
+      ReaderFontFace(
+        asset: 'assets/fonts/libron-bolditalic.ttf',
+        style: ReaderFontStyle.italic,
+        weight: 700,
+      ),
+    ],
+  ),
+];
+
 /// Readium-backed local EPUB/PDF reader (Shelf bookmarks/annotations).
 class EinkReaderScreen extends StatefulWidget {
   const EinkReaderScreen({
@@ -416,6 +436,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
             scroll: false,
             backgroundColor: Color(0xffffffff),
             textColor: Color(0xff111111),
+            fontFamily: 'Libron',
             fontSize: 1.15,
             publisherStyles: false,
             pageMargins: 1.2,
@@ -1219,6 +1240,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
                     publication: publication,
                     initialLocator: _initialLocator,
                     shouldShowControls: _showControls,
+                    fontFamilyDeclarations: _libronFontFamilies,
                     selectionActions: const [
                       SelectionAction(id: 'highlight', title: 'Highlight'),
                       SelectionAction(id: 'bookmark', title: 'Bookmark'),

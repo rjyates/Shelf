@@ -32,6 +32,7 @@ flutter:
     - assets/LICENSE
     - assets/fonts/InstrumentSerif-LICENSE.txt
     - assets/fonts/IBMPlexSans-LICENSE.txt
+    - assets/fonts/Libron-OFL.txt
   fonts:
     - family: Instrument
       fonts:
@@ -39,3 +40,13 @@ flutter:
     - family: Plex
       fonts:
         - asset: assets/fonts/sans.ttf
+    - family: Libron
+      fonts:
+        - asset: assets/fonts/libron-regular.ttf
+        - asset: assets/fonts/libron-italic.ttf
+          style: italic
+        - asset: assets/fonts/libron-bold.ttf
+          weight: 700
+        - asset: assets/fonts/libron-bolditalic.ttf
+          style: italic
+          weight: 700
