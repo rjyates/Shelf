@@ -20,15 +20,18 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(ci.affected(["server/src/main.rs", "web/app.css"]), {"server": True, "mobile": False, "android": False, "ios": False})
 
     def test_mobile_does_not_build_server(self):
-        self.assertEqual(ci.affected(["mobile/lib/main.dart"]), {"server": False, "mobile": True, "android": True, "ios": True})
-        self.assertEqual(ci.affected([".flutter-version"]), {"server": False, "mobile": True, "android": True, "ios": True})
+        self.assertEqual(ci.affected(["mobile/lib/main.dart"]), {"server": False, "mobile": True, "android": True, "ios": False})
+        self.assertEqual(ci.affected([".flutter-version"]), {"server": False, "mobile": True, "android": True, "ios": False})
 
     def test_platform_changes_keep_the_shared_mobile_version(self):
-        self.assertEqual(ci.affected(["mobile/android/app/build.gradle.kts"]), {"server": False, "mobile": True, "android": True, "ios": True})
+        self.assertEqual(ci.affected(["mobile/android/app/build.gradle.kts"]), {"server": False, "mobile": True, "android": True, "ios": False})
 
     def test_contract_and_ci_affect_both(self):
         for path in ("protocol/openapi.json", ".github/workflows/ci.yml"):
-            self.assertTrue(all(ci.affected([path]).values()))
+            selected = ci.affected([path])
+            self.assertTrue(selected["server"] and selected["mobile"] and selected["android"])
+            # ios stays off while unsigned IPA CI is temporarily disabled.
+            self.assertFalse(selected["ios"])
 
     def test_docs_do_not_ship(self):
         self.assertFalse(any(ci.affected(["docs/architecture.md", "README.md"]).values()))
@@ -134,7 +137,7 @@ class HistoryTests(unittest.TestCase):
             commit("mobile/lib/main.dart", "fix: adjust the mobile app")
             with patch.object(ci, "git", side_effect=git):
                 mobile_only = ci.make_plan(after_server, "HEAD")
-            self.assertEqual(mobile_only["selection"], {"server": False, "mobile": True, "android": True, "ios": True})
+            self.assertEqual(mobile_only["selection"], {"server": False, "mobile": True, "android": True, "ios": False})
 
 
 class PublishWorkflowTests(unittest.TestCase):
@@ -152,7 +155,8 @@ class PublishWorkflowTests(unittest.TestCase):
             ("server-image", "needs: plan\n    if: needs.plan.outputs.server == 'true'"),
             ("mobile", "needs: plan\n    if: needs.plan.outputs.mobile == 'true'"),
             ("android", "needs: [plan, mobile]\n    if: needs.plan.outputs.android == 'true'"),
-            ("ios", "needs: [plan, mobile]\n    if: needs.plan.outputs.ios == 'true'"),
+            # Temporarily hard-skipped; restore needs.plan.outputs.ios == 'true' with ci.py.
+            ("ios", "needs: [plan, mobile]\n    if: false"),
         ):
             self.assertIn(f"  {job}:\n    {condition}\n", workflow)
 

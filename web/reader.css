@@ -6,6 +6,34 @@
   font-family: Plex;
   src: url("/fonts/sans.ttf");
 }
+@font-face {
+  font-family: Libron;
+  src: url("/fonts/libron-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: Libron;
+  src: url("/fonts/libron-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: Libron;
+  src: url("/fonts/libron-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: Libron;
+  src: url("/fonts/libron-bolditalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
 }

@@ -87,4 +87,48 @@ void main() {
       '2 books · 38% average progress',
     );
   });
+
+  test('in progress excludes zero-percent open books', () {
+    final neverOpened = Book.fromJson({
+      'id': 1,
+      'title': 'A',
+      'author': 'B',
+      'total_pages': null,
+      'pages_read': 0,
+      'format': 'epub',
+      'digest': _digest,
+      'percentage': 0,
+      'reading_status': 'open',
+    });
+    final mid = Book.fromJson({
+      'id': 2,
+      'title': 'C',
+      'author': 'D',
+      'total_pages': null,
+      'pages_read': 0,
+      'format': 'epub',
+      'digest': _digest,
+      'percentage': 0.4,
+      'position': 'epubcfi(/6/2!)',
+      'reading_status': 'open',
+    });
+    final done = Book.fromJson({
+      'id': 3,
+      'title': 'E',
+      'author': 'F',
+      'total_pages': null,
+      'pages_read': 0,
+      'format': 'epub',
+      'digest': _digest,
+      'percentage': 1,
+      'reading_status': 'finished',
+    });
+    expect(bookIsInProgress(neverOpened), isFalse);
+    expect(bookIsNeverStarted(neverOpened), isTrue);
+    expect(bookIsInProgress(mid), isTrue);
+    expect(bookIsNeverStarted(mid), isFalse);
+    expect(bookIsInProgress(done), isFalse);
+    expect(bookIsNeverStarted(done), isFalse);
+    expect(continueReadingBooks([neverOpened, mid, done]), [mid]);
+  });
 }

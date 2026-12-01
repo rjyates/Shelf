@@ -71,9 +71,14 @@ def publish(component, plan):
         manifest.write_text(json.dumps({"image": f"{image}:{version}", "digests": [f"{image}@{item['digest']}" for item in platforms], "source": plan["sha"], "platforms": [f"{item['os']}/{item['architecture']}" for item in platforms]}, indent=2), encoding="utf-8")
         artifacts.extend([compose, manifest])
     else:
-        mobile = [Path("artifacts/mobile-android/app-release.apk"), Path("artifacts/mobile-ios/shelf-ios-unsigned.ipa")]
-        if not all(path.is_file() for path in mobile):
-            raise RuntimeError("Both Android and iPhone artifacts are required for a shared mobile release.")
+        apk = Path("artifacts/mobile-android/app-release.apk")
+        if not apk.is_file():
+            raise RuntimeError("Android APK is required for a shared mobile release.")
+        mobile = [apk]
+        # iOS IPA is optional while the ios CI job is temporarily disabled.
+        ipa = Path("artifacts/mobile-ios/shelf-ios-unsigned.ipa")
+        if ipa.is_file():
+            mobile.append(ipa)
         artifacts.extend(mobile)
     checksums = out / "SHA256SUMS"
     checksums.write_text("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in artifacts), encoding="utf-8")

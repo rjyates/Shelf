@@ -12727,6 +12727,7 @@
       },
       "fonts": {
         "bookDefault": "Book default",
+        "libron": "Libron",
         "serif": "Serif",
         "sansSerif": "Sans-serif",
         "monospace": "Monospace"

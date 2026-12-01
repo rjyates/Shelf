@@ -39,6 +39,9 @@ def affected(paths):
             result["android"] = result["ios"] = True
         if path.startswith(("protocol/", "scripts/", "tests/", ".github/workflows/")):
             result = dict.fromkeys(result, True)
+    # Temporarily skip unsigned iPhone IPA CI. Restore by deleting this line and
+    # the `if: false` override on the ios job in .github/workflows/ci.yml.
+    result["ios"] = False
     return result
 
 

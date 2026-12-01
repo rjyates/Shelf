@@ -276,6 +276,33 @@ class Book {
   }
 }
 
+/// True when the book has real mid-read progress (web "Currently reading" parity).
+bool bookIsInProgress(Book book) {
+  if (book.readingStatus == 'finished') return false;
+  if (book.readingStatus == 'rereading') return true;
+  final progress = book.progressFraction;
+  return progress > 0 && progress < 1;
+}
+
+/// Open/unfinished catalogue entries with no progress yet.
+bool bookIsNeverStarted(Book book) {
+  if (book.readingStatus == 'finished' || book.readingStatus == 'rereading') {
+    return false;
+  }
+  return book.progressFraction <= 0;
+}
+
+/// Kindle-style Continue strip: first [limit] in-progress books in catalogue order.
+List<Book> continueReadingBooks(List<Book> books, {int limit = 6}) {
+  final out = <Book>[];
+  for (final book in books) {
+    if (!bookIsInProgress(book)) continue;
+    out.add(book);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /// Align/Combine work from `/api/v1/works` (book_works row).
 class Work {
   Work({
