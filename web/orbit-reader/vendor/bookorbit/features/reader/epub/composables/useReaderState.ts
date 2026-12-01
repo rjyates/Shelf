@@ -20,6 +20,16 @@ import { MEDIA_OVERLAY_HIGHLIGHT_CSS_VARIABLE } from '../../media-overlay/lib/me
 import { readerFontScaleDeclarations } from '../lib/publisher-font-sizes'
 import type { FoliateRenderer } from './useFoliate'
 
+function libronFontFaceCSS(): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  return `
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-bolditalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
+`
+}
+
 export interface ReaderState {
   fontSize: number
   lineHeight: number
@@ -53,7 +63,7 @@ const defaults: ReaderState = {
   letterSpacing: EPUB_READER_DEFAULTS.letterSpacing,
   wordSpacing: EPUB_READER_DEFAULTS.wordSpacing,
   textIndent: EPUB_READER_DEFAULTS.textIndent,
-  fontFamily: null,
+  fontFamily: EPUB_READER_DEFAULTS.fontFamily,
   fontWeight: EPUB_READER_DEFAULTS.fontWeight,
   fontStyle: EPUB_READER_DEFAULTS.fontStyle,
   maxColumnCount: 2,
@@ -169,7 +179,7 @@ export function useReaderState() {
         }${inheritFamilyRule}`
       : ''
 
-    const fontFaceBlock = fontFaceCSS.value
+    const fontFaceBlock = `${libronFontFaceCSS()}${fontFaceCSS.value}`
     const paragraphSpacingRule =
       ps === EPUB_PARAGRAPH_SPACING_MIN
         ? ''
