@@ -56,12 +56,24 @@ async function open() {
       color: "#e4dcc8 !important",
       background: "#171916 !important",
       "line-height": "1.65 !important",
+      "font-family": "Libron, Georgia, serif !important",
     },
     a: { color: "#b5a16b !important" },
     img: { "max-width": "100% !important", "max-height": "80vh !important" },
   });
   rendition.themes.fontSize("120%");
   rendition.hooks.content.register((contents) => {
+    const origin = window.location.origin;
+    const style = contents.document.createElement("style");
+    style.textContent = `
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: Libron; src: url("${origin}/fonts/libron-bolditalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
+body { font-family: Libron, Georgia, serif !important; }
+body * { font-family: inherit !important; }
+`;
+    contents.document.head.appendChild(style);
     contents.document.addEventListener(
       "click",
       (event) => {

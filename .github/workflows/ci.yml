@@ -222,9 +222,12 @@ jobs:
           name: mobile-android
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
 
+  # Temporarily skip unsigned iPhone IPA builds. Restore with:
+  # if: needs.plan.outputs.ios == 'true'
+  # and remove result["ios"] = False in scripts/ci.py.
   ios:
     needs: [plan, mobile]
-    if: needs.plan.outputs.ios == 'true'
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7.0.1

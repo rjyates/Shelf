@@ -1,7 +1,7 @@
 # Mobile reader — possible future enrichment (Kindle-shaped)
 
 **Status:** ideas only — not scheduled. Capture wishlist for Shelf’s Flutter/Readium e-ink reader so agents do not re-derive Kindle chrome from scratch.
-**Today:** Readium EPUB/PDF/CBZ; bookmarks/highlights; listen (TTS/MO); chapter title + % in chrome footer when controls are up; session metrics capture.
+**Today:** Readium EPUB/PDF/CBZ; bookmarks/highlights; selection Define (online dictionary sheet); listen (TTS/MO); chapter title + % in chrome footer when controls are up; session metrics capture.
 **Related:** [`docs/parity.md`](../parity.md) (native mobile EPUB / annotations rows), `.cursor/skills/shelf-eink-android/SKILL.md` (Nomad QA).
 
 When picking work, prefer e-ink-first (light paper / black ink, no motion chrome) and keep Foliate web reader separate unless a feature is intentionally shared.
@@ -44,7 +44,8 @@ Shelf already shows chapter (when known) + % when chrome is up.
 
 | Idea | Notes |
 | --- | --- |
-| Dictionary on long-press | Selection exists for highlight/bookmark; no dictionary |
+| Dictionary on long-press | **Done (online):** selection **Define** → in-reader sheet via Free Dictionary API with Wiktionary fallback (same providers as Book Orbit). |
+| Offline / bundled dictionary | **Possible future** — ship a local pack (e.g. StarDict or similar) so Define works air-gapped on Nomad. Deferred from the online Define pass: not feasible as a small change (asset size, packaging, license, and lookup wiring). Prefer when offline reading needs define without network. |
 | Wikipedia / translation / web lookup | No |
 | X-Ray (people, terms, images) | No — heavy content enrichment |
 | Page Flip (skim without losing place) | No |

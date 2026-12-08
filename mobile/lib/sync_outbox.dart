@@ -29,6 +29,11 @@ class SyncOutbox {
 
   Future<int> get length async => (await _load()).length;
 
+  /// Snapshot of queued writes (for offline catalogue progress overlays).
+  Future<List<Map<String, dynamic>>> pending() async => [
+    for (final item in await _load()) Map<String, dynamic>.from(item),
+  ];
+
   Future<void> enqueue({
     required String method,
     required String path,

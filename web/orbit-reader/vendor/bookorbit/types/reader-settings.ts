@@ -160,7 +160,8 @@ export const EPUB_READER_DEFAULTS: EpubReaderSettings = {
   themeName: "default",
   // Shelf reads on e-ink and paper-first mobile; Book Orbit's dark default is wrong here.
   isDark: false,
-  fontFamily: null,
+  // Libron (OFL) — Shelf default reading face for mobile + web readers.
+  fontFamily: "Libron, serif",
   fontWeight: 400,
   fontStyle: "normal",
   fontSize: 16,

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
 import 'audiobook_screen.dart';
+import 'catalogue_cache.dart';
 import 'companion.dart';
 import 'connectivity.dart';
 import 'display_profile.dart';
@@ -733,7 +734,7 @@ enum _BrowseTab { all, authors, series, collections }
 
 enum _LibraryLayout { grid, list }
 
-enum _StatusChip { all, open, finished, downloaded }
+enum _StatusChip { all, open, neverStarted, finished, downloaded }
 
 class _LibraryScreenState extends State<LibraryScreen> {
   List<Book> _books = [];
@@ -741,6 +742,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<AuthorInfo> _authors = [];
   List<CollectionInfo> _collections = [];
   bool _loading = true;
+  bool _offline = false;
   String? _error;
   late DisplayProfile _profile = widget.profile;
   final Set<int> _savedOffline = {};
@@ -836,8 +838,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final series = _filterSeries;
     final q = _searchQuery.trim();
     final collectionId = _filterCollectionId;
+    // In progress / Never started are progress-based (web shelfState), not SQL open.
     final status = switch (_statusChip) {
-      _StatusChip.open => 'open',
       _StatusChip.finished => 'finished',
       _ => null,
     };
@@ -864,7 +866,84 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _searchQuery.trim().isNotEmpty ||
       _statusChip != _StatusChip.all;
 
-  Future<void> _refresh() async {
+  Directory? get _offlineRoot {
+    final epubs = widget.epubs;
+    if (epubs != null) return epubs.root;
+    return widget.outbox?.root;
+  }
+
+  List<Book> _filterBooksLocally(List<Book> books) {
+    var out = books;
+    final author = _filterAuthor?.trim();
+    if (author != null && author.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.author == author) b,
+      ];
+    }
+    final series = _filterSeries?.trim();
+    if (series != null && series.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.series == series) b,
+      ];
+    }
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.title.toLowerCase().contains(q) ||
+              b.author.toLowerCase().contains(q))
+            b,
+      ];
+    }
+    if (_statusChip == _StatusChip.finished) {
+      out = [
+        for (final b in out)
+          if (b.isFinished) b,
+      ];
+    }
+    // shortcut: collection membership is server-side only; offline keeps unfiltered
+    // when that chip alone is active until collections are cached locally.
+    return out;
+  }
+
+  Future<bool> _openCachedCatalogue() async {
+    final root = _offlineRoot;
+    if (root == null) return false;
+    final cached = await CatalogueCache(root).load();
+    if (cached == null) return false;
+    var books = cached.books;
+    final works = cached.works;
+    final outbox = widget.outbox;
+    if (outbox != null) {
+      books = applyOutboxToBooks(books, await outbox.pending());
+      // Persist merged progress so the next cold start resumes correctly.
+      await CatalogueCache(root).save(books: books, works: works);
+    }
+    books = _filterBooksLocally(books);
+    final saved = await _cachedEpubs(books);
+    if (!mounted) return false;
+    setState(() {
+      _books = books;
+      _works = works;
+      _savedOffline
+        ..clear()
+        ..addAll(saved);
+      _loading = false;
+      _offline = true;
+      _error = null;
+    });
+    return true;
+  }
+
+  Future<void> _refresh({bool showLoading = false}) async {
+    if (showLoading && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       await _flushOutbox();
       final books = await widget.api.books(_activeQuery);
@@ -882,6 +961,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         collections = await widget.api.collections();
       } catch (_) {}
       final saved = await _cachedEpubs(books);
+      final root = _offlineRoot;
+      // Only snapshot the unfiltered shelf — filtered GETs are not a full library.
+      if (root != null && _activeQuery == null) {
+        await CatalogueCache(root).save(books: books, works: works);
+      }
       if (mounted) {
         setState(() {
           _books = books;
@@ -892,31 +976,68 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ..clear()
             ..addAll(saved);
           _loading = false;
+          _offline = false;
           _error = null;
         });
       }
     } catch (error) {
-      if (mounted) {
+      if (!mounted) return;
+      if (ShelfApi.isQueueFailure(error)) {
+        if (await _openCachedCatalogue()) return;
+        if (_books.isNotEmpty) {
+          setState(() {
+            _loading = false;
+            _offline = true;
+            _error = null;
+          });
+          return;
+        }
         setState(() {
-          _error = error.toString();
+          _error = 'Could not reach your server, and no saved library is on this device yet. Connect once while online, or Try again.';
           _loading = false;
+          _offline = true;
         });
+        return;
       }
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
     }
   }
 
-  List<Book> get _visibleBooks {
+  List<Book> get _catalogueBooks {
     final hide = hiddenEditionIds(_books, works: _works);
-    final books = [
+    return [
       for (final b in _books)
         if (!hide.contains(b.id)) b,
     ];
-    if (_statusChip != _StatusChip.downloaded) return books;
-    return [
-      for (final b in books)
-        if (_savedOffline.contains(b.id)) b,
-    ];
   }
+
+  List<Book> get _visibleBooks {
+    final books = _catalogueBooks;
+    return switch (_statusChip) {
+      _StatusChip.open => [
+        for (final b in books)
+          if (bookIsInProgress(b)) b,
+      ],
+      _StatusChip.neverStarted => [
+        for (final b in books)
+          if (bookIsNeverStarted(b)) b,
+      ],
+      _StatusChip.downloaded => [
+        for (final b in books)
+          if (_savedOffline.contains(b.id)) b,
+      ],
+      _ => books,
+    };
+  }
+
+  bool get _shouldShowContinueRow =>
+      _browseTab == _BrowseTab.all &&
+      _statusChip == _StatusChip.all &&
+      _searchQuery.trim().isEmpty &&
+      continueReadingBooks(_catalogueBooks).isNotEmpty;
 
   List<(String name, int count)> get _seriesEntries {
     final counts = <String, int>{};
@@ -2309,6 +2430,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             label: Text(switch (chip) {
                               _StatusChip.all => 'All',
                               _StatusChip.open => 'In progress',
+                              _StatusChip.neverStarted => 'Never started',
                               _StatusChip.finished => 'Finished',
                               _StatusChip.downloaded => 'Downloaded',
                             }),
@@ -2416,6 +2538,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
             ),
+            if (_offline && !_loading && _error == null)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Offline — downloaded books still open. Progress syncs when you reconnect.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: () => _refresh(showLoading: true),
+                        child: const Text('Try again'),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
+              ),
             if (_loading)
               const SliverFillRemaining(
                 hasScrollBody: false,
@@ -2443,7 +2586,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                       const SizedBox(height: 12),
                       FilledButton(
-                        onPressed: _refresh,
+                        onPressed: () => _refresh(showLoading: true),
                         child: const Text('Try again'),
                       ),
                     ],
@@ -2547,58 +2690,72 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         },
                       ),
               )
-            else if (books.isEmpty)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 24, pad, 120),
-                sliver: const SliverToBoxAdapter(
-                  child: Text(
-                    'Your next chapter starts here. Add a book with Add book.',
-                    style: TextStyle(fontSize: 18),
+            else ...[
+              if (_shouldShowContinueRow)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 8, pad, 4),
+                  sliver: SliverToBoxAdapter(
+                    child: _ContinueReadingRow(
+                      api: widget.api,
+                      books: continueReadingBooks(_catalogueBooks),
+                      openingBookId: _openingBookId,
+                      onOpen: _openBook,
+                    ),
                   ),
                 ),
-              )
-            else if (_layout == _LibraryLayout.list)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate((context, index) {
-                    final book = books[index];
-                    return _BookTile(
-                      api: widget.api,
-                      book: book,
-                      wide: wide,
-                      savedOffline: _savedOffline.contains(book.id),
-                      opening: _openingBookId == book.id,
-                      openBusy: _openingBookId != null,
-                      onOpen: () => _openBook(book),
-                      onManage: () => _manage(book),
-                    );
-                  }, childCount: books.length),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: gridCols,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: wide ? 0.62 : 0.58,
+              if (books.isEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 24, pad, 120),
+                  sliver: const SliverToBoxAdapter(
+                    child: Text(
+                      'Your next chapter starts here. Add a book with Add book.',
+                      style: TextStyle(fontSize: 18),
+                    ),
                   ),
-                  delegate: SliverChildBuilderDelegate((context, index) {
-                    final book = books[index];
-                    return _CoverGridTile(
-                      api: widget.api,
-                      book: book,
-                      savedOffline: _savedOffline.contains(book.id),
-                      opening: _openingBookId == book.id,
-                      onOpen: () => _openBook(book),
-                      onManage: () => _manage(book),
-                    );
-                  }, childCount: books.length),
+                )
+              else if (_layout == _LibraryLayout.list)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final book = books[index];
+                      return _BookTile(
+                        api: widget.api,
+                        book: book,
+                        wide: wide,
+                        savedOffline: _savedOffline.contains(book.id),
+                        opening: _openingBookId == book.id,
+                        openBusy: _openingBookId != null,
+                        onOpen: () => _openBook(book),
+                        onManage: () => _manage(book),
+                      );
+                    }, childCount: books.length),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 8, pad, 120),
+                  sliver: SliverGrid(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: gridCols,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: wide ? 0.62 : 0.58,
+                    ),
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final book = books[index];
+                      return _CoverGridTile(
+                        api: widget.api,
+                        book: book,
+                        savedOffline: _savedOffline.contains(book.id),
+                        opening: _openingBookId == book.id,
+                        onOpen: () => _openBook(book),
+                        onManage: () => _manage(book),
+                      );
+                    }, childCount: books.length),
+                  ),
                 ),
-              ),
+            ],
           ],
         ),
       ),
@@ -2656,6 +2813,102 @@ class _OpenProgressBody extends StatelessWidget {
               ),
             ),
         ],
+      ],
+    );
+  }
+}
+
+class _ContinueReadingRow extends StatelessWidget {
+  const _ContinueReadingRow({
+    required this.api,
+    required this.books,
+    required this.onOpen,
+    this.openingBookId,
+  });
+  final ShelfApi api;
+  final List<Book> books;
+  final int? openingBookId;
+  final void Function(Book book) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'CONTINUE READING',
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(letterSpacing: 0.06 * 14, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 148,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: books.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (context, index) {
+              final book = books[index];
+              final opening = openingBookId == book.id;
+              return SizedBox(
+                width: 72,
+                child: InkWell(
+                  onTap: opening ? null : () => onOpen(book),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 72,
+                        height: 104,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: ink, width: 1.5),
+                          ),
+                          child: book.hasCover
+                              ? Image.network(
+                                  api.base
+                                      .resolve('/api/v1/books/${book.id}/cover')
+                                      .toString(),
+                                  headers: api.readerHeaders,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, error, stack) =>
+                                      const ColoredBox(
+                                        color: paper,
+                                        child: Icon(
+                                          Icons.menu_book_outlined,
+                                          size: 28,
+                                        ),
+                                      ),
+                                )
+                              : const ColoredBox(
+                                  color: paper,
+                                  child: Icon(
+                                    Icons.menu_book_outlined,
+                                    size: 28,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Expanded(
+                        child: Text(
+                          book.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

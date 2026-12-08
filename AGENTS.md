@@ -22,7 +22,7 @@ Shelf is a Rust server with an embedded web frontend and a shared Flutter/Dart A
 - Mobile reader future enrichment (Kindle-shaped wishlist): `docs/research/mobile-reader-future.md`.
 - Physical e-ink Android (Nomad) against a local server: follow `.cursor/skills/shelf-eink-android/SKILL.md` (`adb reverse`, debug cleartext, device login helper). Do not invent a parallel sideload path. Live ink lessons and do-not-retread: `docs/research/nomad-stylus.md`.
 - CI policy: `python3 -m unittest discover -s tests -v`. The Book Orbit reader host is `web/orbit-reader/` (AGPL attribution in tree; do not restyle it to the journal theme while aligning behavior).
-- The GitHub workflow also validates Compose, builds and smoke-tests the container on Linux amd64 and arm64, builds Android, and builds an unsigned iPhone IPA on macOS.
+- The GitHub workflow also validates Compose, builds and smoke-tests the container on Linux amd64 and arm64, and builds Android. Unsigned iPhone IPA CI is temporarily skipped (`ios` job `if: false` + `scripts/ci.py`); restore both when bringing IPA builds back.
 
 ## Releases
 

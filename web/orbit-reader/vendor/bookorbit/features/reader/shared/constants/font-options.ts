@@ -10,6 +10,7 @@ export interface ReaderBuiltInFontOption {
  */
 export const BUILTIN_READER_FONT_OPTIONS: ReaderBuiltInFontOption[] = [
   { value: null, labelKey: 'reader.settings.fonts.bookDefault' },
+  { value: 'Libron, serif', labelKey: 'reader.settings.fonts.libron' },
   { value: 'serif', labelKey: 'reader.settings.fonts.serif' },
   { value: 'sans-serif', labelKey: 'reader.settings.fonts.sansSerif' },
   { value: 'monospace', labelKey: 'reader.settings.fonts.monospace' },
