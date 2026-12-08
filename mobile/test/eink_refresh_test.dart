@@ -118,4 +118,26 @@ void main() {
     expect(refresh.isAccelerated, isFalse);
     expect(refresh.hostLive, isFalse);
   });
+
+  test('beginInk re-probe upgrades cached noop to surface', () async {
+    var probes = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'probe') {
+            probes += 1;
+            // Cold probe: no stylus yet. beginInk re-probe: stylus present.
+            return probes == 1 ? 'noop' : 'surface';
+          }
+          if (call.method == 'beginInk') return true;
+          return null;
+        });
+    final refresh = EinkRefresh(channel: channel);
+    expect(await refresh.ensureReady(), 'noop');
+    expect(refresh.isAccelerated, isFalse);
+    expect(await refresh.beginInk(), isTrue);
+    expect(refresh.backend, 'surface');
+    expect(refresh.isAccelerated, isTrue);
+    expect(refresh.usesOemRefresh, isFalse);
+    expect(refresh.hostLive, isTrue);
+  });
 }

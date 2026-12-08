@@ -28,8 +28,8 @@ alone. See `inkNativeOwnsPen`.
 
 | # | Slice | Acceptance |
 | --- | --- | --- |
-| 1 | **G1 Surface backend** | Probe returns `surface` when a stylus InputDevice (or handwriting feature) is present and Ratta OEM is absent; `beginInk` attaches host without SPEED/A2; `ratta_pw` still applies OEM knobs; tip lead only on `ratta_pw`; Dart re-probes on `beginInk`; fly-path + parity Partial |
-| 2 | **G1 regression tests** | Dart tests cover `surface` as accelerated, `noop` unchanged, and ownership/`hostLive` gates; skill note for Surface vs Ratta |
+| 1 | **G1 Surface backend** | **Done** — `surface` vs `ratta_pw` probe; OEM SPEED/A2/tip lead gated; Dart re-probe; fly-path + parity Partial |
+| 2 | **G1 regression tests** | Dart tests cover `surface` as accelerated, re-probe upgrade, ownership/`hostLive`; skill note for Surface vs Ratta |
 | 3 | **G2 Nomad golden** | Diagnose reports `oem_refresh` + `golden`; nomad-stylus marks Nomad G2#1; no invented Onyx/other OEM code |
 | 4 | **Close M13 docs** | Parity M13 usable; deferred G1/G2 rows updated; PR opened |
 
