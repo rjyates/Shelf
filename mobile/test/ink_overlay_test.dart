@@ -14,15 +14,16 @@ void main() {
 
   Future<EinkRefresh> acceleratedRefresh({
     dynamic beginInkResult = false,
+    String backend = 'ratta_pw',
   }) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'probe') return 'ratta_pw';
+          if (call.method == 'probe') return backend;
           if (call.method == 'beginInk') return beginInkResult;
           return null;
         });
     final refresh = EinkRefresh(channel: channel);
-    expect(await refresh.ensureReady(), 'ratta_pw');
+    expect(await refresh.ensureReady(), backend);
     return refresh;
   }
 
@@ -98,6 +99,23 @@ void main() {
       }
     },
   );
+
+  test('surface backend uses same hostLive ownership gate', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final refresh = await acceleratedRefresh(
+        beginInkResult: true,
+        backend: 'surface',
+      );
+      expect(refresh.usesOemRefresh, isFalse);
+      expect(await refresh.beginInk(), isTrue);
+      expect(inkNativeOwnsPen(refresh), isTrue);
+      refresh.hostLive = false;
+      expect(inkNativeOwnsPen(refresh), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   testWidgets('stylus is ignored by Flutter while hostLive', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;

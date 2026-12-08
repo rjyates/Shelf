@@ -2,9 +2,12 @@ package app.shelf.shelf_mobile
 
 import android.content.Context
 import android.graphics.Rect
+import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -15,21 +18,25 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Shelf-owned live ink overlay for Nomad.
+ * Shelf-owned live ink overlay (M13).
  *
- * Translucent [InkHostView] + dirty present. REA: Notes tip feel is
- * ThreadUpdateEpdc → HTEINK_IOC_DISPAREA (direct panel), not Surface damage.
- * We approximate with [ShelfEink] SPEED screen mode + A2 on the host, plus tip
- * lead — no Notes .so / HandWrite / PWCore.
+ * - [BACKEND_RATTA]: Nomad — translucent [InkHostView] + [ShelfEink] SPEED/A2 +
+ *   tip lead (REA: Notes tip feel is panel DISPAREA; we approximate).
+ * - [BACKEND_SURFACE]: generic stylus Android — same host, no OEM refresh.
+ * - [BACKEND_NOOP]: Flutter Canvas via InkOverlay.
  *
  * Experimental (prop `debug.shelf.ink.ebc=1`): also push dirty strips through
- * Shelf-owned `/dev/ebc` [ShelfEbc] DISPAREA (Notes-like panel lane).
+ * Shelf-owned `/dev/ebc` [ShelfEbc] DISPAREA (Nomad-only experiment).
  */
 class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
   companion object {
     private const val TAG = "ShelfEink"
 
-    /** Lead the drawn tip by this many px of velocity (feel, not panel). */
+    const val BACKEND_NOOP = "noop"
+    const val BACKEND_SURFACE = "surface"
+    const val BACKEND_RATTA = "ratta_pw"
+
+    /** Lead the drawn tip by this many px of velocity (Nomad feel only). */
     private const val TIP_LEAD_MS = 28f
   }
 
@@ -127,6 +134,9 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
         "ink_session" to inkSession,
         "host_ready" to hostReady,
         "path" to "shelf_surface_overlay",
+        "oem_refresh" to (selected == BACKEND_RATTA),
+        "golden" to if (selected == BACKEND_RATTA) "nomad" else null,
+        "stylus" to hasStylusInput(),
         "ebc_experiment" to ebcWant,
         "ebc_probe" to ebcProbe,
         "ebc_active" to ShelfEbc.active,
@@ -136,8 +146,28 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     return report
   }
 
+  /**
+   * Prefer Ratta OEM when present; else portable Surface for stylus tablets;
+   * else Flutter Canvas (`noop`).
+   */
   private fun probe(): String {
-    val ctx = appContext ?: return "noop"
+    val ctx = appContext ?: return BACKEND_NOOP
+    if (isRattaDevice(ctx)) {
+      backend = BACKEND_RATTA
+      Log.i(TAG, "probe=$backend shelf_surface_overlay+oem")
+      return backend
+    }
+    if (hasStylusInput()) {
+      backend = BACKEND_SURFACE
+      Log.i(TAG, "probe=$backend shelf_surface_overlay")
+      return backend
+    }
+    backend = BACKEND_NOOP
+    Log.i(TAG, "probe=$BACKEND_NOOP")
+    return backend
+  }
+
+  private fun isRattaDevice(ctx: Context): Boolean {
     val hasEink =
       try {
         ctx.packageManager.hasSystemFeature("android.software.hteink") ||
@@ -151,16 +181,34 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       } catch (_: Throwable) {
         null
       }
-    // Own overlay on any Nomad-class e-ink device — not Notes PW availability.
-    if (mgr != null || hasEink) {
-      backend = "ratta_pw"
-      Log.i(TAG, "probe=$backend shelf_surface_overlay")
-      return backend
-    }
-    backend = "noop"
-    Log.i(TAG, "probe=noop")
-    return backend
+    return mgr != null || hasEink
   }
+
+  private fun hasStylusInput(): Boolean {
+    val ctx = appContext ?: return false
+    try {
+      if (Build.VERSION.SDK_INT >= 34) {
+        if (ctx.packageManager.hasSystemFeature("android.hardware.stylus.handwriting")) {
+          return true
+        }
+      }
+    } catch (_: Throwable) {
+    }
+    return try {
+      val im = ctx.getSystemService(Context.INPUT_SERVICE) as? InputManager ?: return false
+      im.inputDeviceIds.any { id ->
+        val device = im.getInputDevice(id) ?: return@any false
+        val sources = device.sources
+        (sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+          (sources and InputDevice.SOURCE_BLUETOOTH_STYLUS) ==
+            InputDevice.SOURCE_BLUETOOTH_STYLUS
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun usesOemRefresh(): Boolean = backend == BACKEND_RATTA
 
   /**
    * Attach [InkHostView] on the **activity root**, above Flutter + Readium
@@ -177,14 +225,17 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     velX = 0f
     velY = 0f
     loggedStylus = false
-    if (probe() == "noop") return false
+    // Re-probe so a late-attached stylus can upgrade noop → surface.
+    if (probe() == BACKEND_NOOP) return false
 
     hardenWebViewSelection()
-    // System scribble waveform while inking (EinkManager.EINK_SCREEN_MODE_SPEED).
-    val ctxMode = appContext
-    if (ctxMode != null) {
-      savedScreenMode = ShelfEink.SCREEN_DEFAULT
-      ShelfEink.setScreenMode(ctxMode, ShelfEink.SCREEN_SPEED, gc = false)
+    // SPEED is Ratta-only — generic surface tablets get the host without OEM.
+    if (usesOemRefresh()) {
+      val ctxMode = appContext
+      if (ctxMode != null) {
+        savedScreenMode = ShelfEink.SCREEN_DEFAULT
+        ShelfEink.setScreenMode(ctxMode, ShelfEink.SCREEN_SPEED, gc = false)
+      }
     }
 
     val root = inkOverlayParent()
@@ -233,13 +284,13 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     host.bringToFront()
     inkSession = true
     host.post { bindHost(host) }
-    if (ShelfEbc.wantExperiment()) {
+    if (usesOemRefresh() && ShelfEbc.wantExperiment()) {
       val ok = ShelfEbc.begin()
       Log.i(TAG, "beginInk ebc experiment begin=$ok ${ShelfEbc.diagnose()}")
     } else {
       ShelfEbc.end()
     }
-    Log.i(TAG, "beginInk shelf overlay attached")
+    Log.i(TAG, "beginInk shelf overlay attached backend=$backend")
     return true
   }
 
@@ -262,11 +313,14 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     }
     // Transparent host only — never seed WebView (that covered the page white).
     host.ensureSize(w, h)
-    ShelfEink.setHostInkMode(host, enable = true)
+    val oem = usesOemRefresh()
+    if (oem) {
+      ShelfEink.setHostInkMode(host, enable = true)
+    }
     hostReady = true
-    Log.i(TAG, "bindHost ready ${w}x$h a2=true")
+    Log.i(TAG, "bindHost ready ${w}x$h oem=$oem backend=$backend")
     // Synthetic stroke for Nomad smoke (adb cannot inject EMR — SELinux).
-    if (ShelfEbc.active && ShelfEbc.wantSmokeStroke()) {
+    if (oem && ShelfEbc.active && ShelfEbc.wantSmokeStroke()) {
       host.post { smokeEbcStroke(host) }
     }
   }
@@ -296,7 +350,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
   }
 
   fun onMotionEvent(ev: MotionEvent): Boolean {
-    if (!inkSession || backend == "noop") return false
+    if (!inkSession || backend == BACKEND_NOOP) return false
     val idx = ev.actionIndex
     val tool = ev.getToolType(idx)
     if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) {
@@ -388,17 +442,19 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
           )
           noteVelocity(lastStylusX, lastStylusY, lastStylusMs, x, y, now)
           drawIntoHost(lastStylusX, lastStylusY, x, y, width, eraser)
-          // Tip lead: paint slightly ahead of the pen so lag feels smaller.
-          var dx = velX * TIP_LEAD_MS
-          var dy = velY * TIP_LEAD_MS
-          val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-          if (dist > 14f) {
-            val s = 14f / dist
-            dx *= s
-            dy *= s
-          }
-          if (dx != 0f || dy != 0f) {
-            drawIntoHost(x, y, x + dx, y + dy, width, eraser)
+          // Tip lead is Nomad SPEED/A2 feel only — skip on generic surface.
+          if (usesOemRefresh()) {
+            var dx = velX * TIP_LEAD_MS
+            var dy = velY * TIP_LEAD_MS
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (dist > 14f) {
+              val s = 14f / dist
+              dx *= s
+              dy *= s
+            }
+            if (dx != 0f || dy != 0f) {
+              drawIntoHost(x, y, x + dx, y + dy, width, eraser)
+            }
           }
           flushLive()
         }
@@ -556,15 +612,20 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     velX = 0f
     velY = 0f
     loggedStylus = false
-    ShelfEbc.end()
-    inkHost?.let { ShelfEink.setHostInkMode(it, enable = false) }
+    val oem = usesOemRefresh()
+    if (oem) {
+      ShelfEbc.end()
+      inkHost?.let { ShelfEink.setHostInkMode(it, enable = false) }
+    }
     restoreWebViewSelection()
     teardownHostViewOnly()
-    appContext?.let {
-      ShelfEink.setScreenMode(it, savedScreenMode, gc = false)
-      ShelfEink.softDu(it)
+    if (oem) {
+      appContext?.let {
+        ShelfEink.setScreenMode(it, savedScreenMode, gc = false)
+        ShelfEink.softDu(it)
+      }
     }
-    Log.i(TAG, "endInk overlay removed")
+    Log.i(TAG, "endInk overlay removed oem=$oem")
   }
 
   private fun hardenWebViewSelection() {

@@ -12,11 +12,11 @@ import 'ink_stroke.dart';
 bool inkNativeOwnsPen(EinkRefresh? refresh) =>
     refresh != null && refresh.hostLive;
 
-/// Stylus capture / paint over the e-ink Readium view.
+/// Stylus capture / paint over the Readium view.
 ///
-/// On accelerated SuperNote: native [InkHostView] owns the live trail; this
-/// overlay paints **committed** strokes only (global stylus route skipped).
-/// On noop / LCD: stylus is captured here via a global pointer route.
+/// When [inkNativeOwnsPen] (`hostLive`): native [InkHostView] owns the live
+/// trail (`surface` or Nomad `ratta_pw`); this overlay paints **committed**
+/// strokes only. Otherwise Flutter Canvas captures stylus via a global route.
 class InkOverlay extends StatefulWidget {
   const InkOverlay({
     super.key,

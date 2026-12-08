@@ -3,10 +3,11 @@
 Device used for all physical smoke: `SN078F10019410` · Supernote Nomad · Android 11 /
 SDK 30 · build `eng.supern.20261019.184438`. Evidence: REA + `adb` / `getevent`.
 
-**Scope today:** accelerated live ink is **SuperNote Nomad only**. Physical
-smoke and OEM refresh knobs were proven on one device
-(`SN078F10019410`). Other Android tablets (LCD or e-ink) get Flutter Canvas
-via `noop` / `InkOverlay` — usable strokes, not Nomad tip feel.
+**Scope today (M13 G1):** Nomad keeps OEM SPEED+A2 (`ratta_pw`). Other stylus
+Android tablets use the same `InkHostView` Surface without OEM knobs
+(`surface`). No stylus / attach failure → Flutter Canvas (`noop`). Physical
+OEM smoke remains Nomad-only (`SN078F10019410`). Fly path:
+[`m13-tablet-ink.md`](m13-tablet-ink.md).
 
 **Shipped Nomad path (2026-11-04, ~0.15–0.2s tip lag):** translucent
 `InkHostView` + `ShelfEink` SPEED screen mode + A2 host update mode + tip lead.
@@ -16,47 +17,51 @@ Mid-stroke “fill-in while drawing” experiments abandoned (see Do not retread
 
 Read **Do not retread** before changing ink. Older sections are historical.
 
-### Roadmap (drawing) — parity **milestone 13** (after M9–M12)
+### Roadmap (drawing) — parity **milestone 13**
 
-1. **G1 Generic Android tablet drawing** — one portable mid-stroke path (Surface /
-   Flutter) that works on any stylus Android tablet without OEM refresh APIs.
-   Nomad keeps its SPEED+A2 backend behind the same `EinkRefresh` contract.
-2. **G2 Golden tablets** — after the generic path is solid, deepen a few devices
-   that are open enough to hack (framework / EPD / binder access). Nomad is the
-   first golden; candidates later (e.g. Onyx `EpdController`) only when we can
-   smoke them the way we did Nomad. Do not invent backends from datasheets alone.
+1. **G1 Generic Android tablet drawing** — **shipped** as backend `surface`:
+   same `InkHostView` mid-stroke path without OEM refresh APIs. Nomad keeps
+   SPEED+A2 behind `ratta_pw` on the same `EinkRefresh` contract.
+2. **G2 Golden tablets** — **Nomad = golden #1** (`diagnose.golden=nomad`,
+   `oem_refresh=true`). Further devices (e.g. Onyx `EpdController`) only when
+   we can smoke them the way we did Nomad. Do not invent backends from
+   datasheets alone. Fly path: [`m13-tablet-ink.md`](m13-tablet-ink.md).
 
 ---
 
 ## Current product behavior
 
-1. Probe Android for `getSystemService("eink")` or features `android.software.eink` /
-   `hteink` → backend id `ratta_pw` (means “Shelf overlay on Ratta device”, not
-   Notes PWCore).
-2. Ink mode on: attach translucent `InkHostView` over the reader content rect;
-   `EinkManager.setScreenMode(SPEED=2)`; `View.setEinkUpdateMode(A2)` on the host;
-   harden WebView `user-select`; consume stylus in `MainActivity` (fingers still
-   page-turn).
+1. Probe (priority order):
+   - Ratta `getSystemService("eink")` or features `android.software.eink` /
+     `hteink` → `ratta_pw` (Shelf overlay + OEM; not Notes PWCore).
+   - Stylus `InputDevice` / handwriting feature → `surface` (host, no OEM).
+   - Else → `noop` (Flutter Canvas).
+2. Ink mode on (`surface` or `ratta_pw`): attach translucent `InkHostView` on
+   activity `android.R.id.content` over the reader content rect; harden WebView
+   `user-select`; consume stylus in `MainActivity` only when host ready (fingers
+   still page-turn). **`ratta_pw` only:** `EinkManager.setScreenMode(SPEED=2)` +
+   host A2.
 3. Mid-stroke: draw into a **transparent** host bitmap → one coalesced
-   `lockCanvas`/`present` per MotionEvent; tip lead (~28 ms velocity, max 14 px).
+   `lockCanvas`/`present` per MotionEvent; tip lead (~28 ms / max 14 px) on
+   `ratta_pw` only.
 4. Pen-up: emit stroke on `shelf.eink/strokes` for persistence; **no** soft refresh.
-5. Ink mode off: restore screen mode, soft DU once, remove host; Flutter paints
-   committed strokes. Live A2 looks thinner until this exit — accepted.
+5. Ink mode off: remove host; Flutter paints committed strokes. **`ratta_pw`
+   only:** restore screen mode + soft DU once. Live A2 looks thinner until exit
+   — accepted.
 
-LCD / `noop`: Flutter `InkOverlay` global pointer route + Canvas (no native host).
+`noop`: Flutter `InkOverlay` global pointer route + Canvas (no native host).
 
 ### Portability (honest)
 
 | Piece | Scope today |
 | --- | --- |
-| Flutter `InkOverlay` + stroke math (`ink_pipeline`) | Any Android / LCD `noop` |
-| Probe → `ratta_pw` + SPEED/A2 + tip lead | **Nomad / Ratta only** (proven) |
-| `InkHostView` Surface overlay without SPEED/A2 | Built, not productized as “generic tablet” yet |
+| Flutter `InkOverlay` + stroke math (`ink_pipeline`) | Fallback when `noop` or attach fails |
+| Probe → `ratta_pw` + SPEED/A2 + tip lead | **Nomad / Ratta only** (proven golden) |
+| Probe → `surface` (`InkHostView`, no OEM) | **G1** — stylus Android without Ratta features |
 
-Probe matching `eink` / `hteink` on a non-Nomad device may attach the overlay
-with no-op refresh → lag like plain Surface; that is **not** a supported
-backend. Treat non-Nomad as `noop` until the generic tablet path lands, then
-add golden backends one device at a time.
+Ratta (`hteink` / `eink` service) always wins over `surface`. Non-Ratta e-ink
+without a stylus InputDevice stays `noop` until a golden backend ships for that
+device (G2 — hardware + smoke required).
 
 ### What Notes / Atelier do (and what InkFlow does instead)
 
@@ -142,8 +147,8 @@ In `mobile/lib/ink_pipeline.dart`: smoothstep, pressure→width, thin/EMA,
 
 | ID | Item | Notes |
 | --- | --- | --- |
-| G1 | Generic Android tablet mid-stroke drawing | Portable path before more OEM backends |
-| G2 | Golden-tablet backends | Per device that we can physically hack; Nomad first |
+| G1 | Generic Android tablet mid-stroke drawing | **Shipped** — `surface` backend; fly path `m13-tablet-ink.md` |
+| G2 | Golden-tablet backends | **Nomad golden #1 shipped**; Onyx/others only with hardware smoke |
 | O5 | Shelf `HTEINK_IOC_DISPAREA` wrapper | **Experimental** behind `debug.shelf.ink.ebc=1` (see below) |
 | O10 | Azimuth×brush chisel | Optional feel |
 | O11 | Ink marks UI / clear-all | Product |
