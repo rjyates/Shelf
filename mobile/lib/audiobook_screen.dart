@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
 import 'audiobook_handler.dart';
+import 'cover_cache.dart';
 import 'reading_session.dart';
 
 const _paper = Color(0xffffffff);
@@ -24,6 +25,7 @@ class AudiobookScreen extends StatefulWidget {
     required this.book,
     this.localFile,
     this.localTracksDir,
+    this.covers,
   });
 
   final ShelfApi api;
@@ -34,6 +36,9 @@ class AudiobookScreen extends StatefulWidget {
 
   /// Per-track cache for split-folder `audiolist` (files named `{assetId}.{ext}`).
   final Directory? localTracksDir;
+
+  /// Durable cover cache (same offline root as EpubStore).
+  final CoverCache? covers;
 
   @override
   State<AudiobookScreen> createState() => _AudiobookScreenState();
@@ -177,6 +182,11 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
 
   Future<Uri?> _cacheCoverArt() async {
     try {
+      final cache = widget.covers;
+      if (cache != null) {
+        final file = await cache.ensure(widget.api, widget.book.id);
+        return file?.uri;
+      }
       final bytes = await widget.api.fetchBookCover(widget.book.id);
       if (bytes == null || bytes.isEmpty) return null;
       final dir = await getTemporaryDirectory();
@@ -673,40 +683,32 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_hasCover)
-                    Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: Image.network(
-                          widget.api.base
-                              .resolve('/api/v1/books/${widget.book.id}/cover')
-                              .toString(),
-                          headers: widget.api.readerHeaders,
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: BookCoverImage(
+                        api: widget.api,
+                        bookId: widget.book.id,
+                        hasCover: _hasCover,
+                        cache: widget.covers,
+                        width: 220,
+                        height: 220,
+                        fit: BoxFit.cover,
+                        placeholder: const SizedBox(
                           width: 220,
                           height: 220,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, error, stack) => const SizedBox(
-                            width: 220,
-                            height: 220,
-                            child: ColoredBox(
-                              color: Color(0xffeeeeee),
-                              child: Icon(Icons.headphones, size: 64),
+                          child: ColoredBox(
+                            color: Color(0xffeeeeee),
+                            child: Icon(
+                              Icons.headphones,
+                              size: 64,
+                              color: _soft,
                             ),
                           ),
                         ),
                       ),
-                    )
-                  else
-                    const Center(
-                      child: SizedBox(
-                        width: 220,
-                        height: 220,
-                        child: ColoredBox(
-                          color: Color(0xffeeeeee),
-                          child: Icon(Icons.headphones, size: 64, color: _soft),
-                        ),
-                      ),
                     ),
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     _author.isEmpty ? 'Audiobook' : _author,

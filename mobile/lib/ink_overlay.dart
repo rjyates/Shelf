@@ -5,6 +5,13 @@ import 'eink_refresh.dart';
 import 'ink_pipeline.dart';
 import 'ink_stroke.dart';
 
+/// Whether Flutter must skip stylus capture because the native host is live.
+///
+/// Use [EinkRefresh.hostLive], never [EinkRefresh.isAccelerated] alone —
+/// accelerated probe with a failed/under-Readium host left the pen dead.
+bool inkNativeOwnsPen(EinkRefresh? refresh) =>
+    refresh != null && refresh.hostLive;
+
 /// Stylus capture / paint over the e-ink Readium view.
 ///
 /// On accelerated SuperNote: native [InkHostView] owns the live trail; this
@@ -38,8 +45,7 @@ class _InkOverlayState extends State<InkOverlay> {
   int? _strokeOriginMs;
   double? _prevWidth;
 
-  bool get _nativeOwnsPen =>
-      widget.refresh != null && widget.refresh!.isAccelerated;
+  bool get _nativeOwnsPen => inkNativeOwnsPen(widget.refresh);
 
   bool _isStylus(PointerEvent event) =>
       event.kind == PointerDeviceKind.stylus ||

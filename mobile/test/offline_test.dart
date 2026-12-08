@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shelf_mobile/api.dart';
 import 'package:shelf_mobile/catalogue_cache.dart';
 import 'package:shelf_mobile/connectivity.dart';
+import 'package:shelf_mobile/cover_cache.dart';
 import 'package:shelf_mobile/epub_store.dart';
 import 'package:shelf_mobile/reader.dart';
 import 'package:shelf_mobile/sync_outbox.dart';
@@ -235,5 +236,16 @@ void main() {
     ]);
     expect(merged.single.percentage, 0.55);
     expect(merged.single.position, 'epubcfi(/6/4)');
+  });
+
+  test('cover cache keeps bytes under covers/ for offline display', () async {
+    final cache = CoverCache(temp);
+    expect(await cache.has(5), isFalse);
+    final file = cache.fileFor(5);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes([137, 80, 78, 71], flush: true);
+    expect(await cache.has(5), isTrue);
+    expect(file.path.contains('${temp.path}/covers/'), isTrue);
+    expect(await file.readAsBytes(), [137, 80, 78, 71]);
   });
 }

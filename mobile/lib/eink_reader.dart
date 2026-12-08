@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'comic_prefs.dart';
 import 'connectivity.dart';
+import 'cover_cache.dart';
 import 'dictionary.dart';
 import 'eink_refresh.dart';
 import 'epub_store.dart';
@@ -470,7 +471,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         unawaited(_persist(locator));
         _noteActivity();
         // Clear the native ink overlay on page turns (no PixelCopy — unsafe).
-        if (_inkMode && _einkRefresh.isAccelerated) {
+        if (_inkMode && _einkRefresh.hostLive) {
           unawaited(_einkRefresh.clearInkLayer());
         }
       });
@@ -1341,20 +1342,19 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
 
   Widget _coverScreensaver(Color paper, Color ink) {
     final book = widget.book;
-    // Full-bleed cover: contain left letterboxing (tiny art + huge paper).
+    // Full-bleed cover from durable cache (survives long offline).
     if (book.hasCover) {
       return Material(
         color: ink,
         child: SizedBox.expand(
-          child: Image.network(
-            widget.api.base
-                .resolve('/api/v1/books/${book.id}/cover')
-                .toString(),
-            headers: widget.api.readerHeaders,
+          child: BookCoverImage(
+            api: widget.api,
+            bookId: book.id,
+            hasCover: true,
+            cache: CoverCache(widget.epubs.root),
             fit: BoxFit.cover,
             alignment: Alignment.center,
-            errorBuilder: (_, error, stack) =>
-                _screensaverTitleFallback(paper, ink),
+            placeholder: _screensaverTitleFallback(paper, ink),
           ),
         ),
       );
@@ -1794,6 +1794,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       }
       await _einkRefresh.beginInk(content: content);
       if (!mounted) return;
+      // Enter ink mode even when native attach fails — Flutter canvas fallback.
       setState(() => _inkMode = true);
       return;
     }

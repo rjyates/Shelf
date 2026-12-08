@@ -95,15 +95,20 @@ Investigation: `docs/research/nomad-atelier-inkflow.md`. Spike before productizi
 | `setState` on every native stroke while ink mode on | Flutter invalidate | Full GC flash |
 | Reload stroke geometry from server after save | EMA/finalize morph | Path changes after lift |
 | Cover EMR (if ever) with opaque Surface | Z-order | Overlay invisible |
+| Attach `InkHostView` as FlutterView sibling + `setZOrderMediaOverlay` only | After Readium PlatformView, host Surface sits under the reader | Pen consumed, no visible marks |
+| Gate Flutter capture on `isAccelerated` alone | Nomad skips Canvas even when host failed to attach | Ink mode black hole |
+| Consume stylus while host missing/`!hostReady` | Events never reach Flutter fallback | Pen does nothing |
 
 ### Safe patterns (keep)
 
 - One `present` per MotionEvent after coalescing dirty rects.
 - Transparent host bitmap; ink only.
 - Diagnose passive (probe/flags only); live refresh only in begin/end ink.
-- Consume stylus only; never consume finger.
+- Attach host on activity `android.R.id.content` with `setZOrderOnTop(true)` + `bringToFront` so it sits above Readium.
+- `beginInk` returns attach success; Flutter skips Canvas only when `hostLive`.
+- Consume stylus only when host is ready; never consume finger.
 - Persist via `nativeStrokes` without rebuilding the Flutter layer mid-session.
-- Clear native ink layer on page turn (`clearInkLayer`).
+- Clear native ink layer on page turn (`clearInkLayer`) when `hostLive`.
 - Temurin/Java 21 for Flutter Android builds when host JDK is 25+.
 - Device login: wait for ≥3 EditTexts (Nomad first frame is slow).
 

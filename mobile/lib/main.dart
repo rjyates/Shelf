@@ -11,6 +11,7 @@ import 'api.dart';
 import 'audiobook_screen.dart';
 import 'catalogue_cache.dart';
 import 'companion.dart';
+import 'cover_cache.dart';
 import 'connectivity.dart';
 import 'display_profile.dart';
 import 'eink_reader.dart';
@@ -965,6 +966,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Only snapshot the unfiltered shelf — filtered GETs are not a full library.
       if (root != null && _activeQuery == null) {
         await CatalogueCache(root).save(books: books, works: works);
+        // Cache covers under the offline root so the grid survives long offline.
+        unawaited(
+          CoverCache(root).prefetchMissing(widget.api, [
+            for (final book in books)
+              if (book.hasCover) book.id,
+          ]),
+        );
       }
       if (mounted) {
         setState(() {
@@ -1999,6 +2007,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           digest: book.digest,
         );
       }
+      if (book.hasCover) {
+        unawaited(CoverCache(epubs.root).ensure(widget.api, book.id));
+      }
       closePrepareDialog();
       if (mounted) {
         setState(() => _savedOffline.add(book.id));
@@ -2096,6 +2107,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             book: book,
             localFile: local,
             localTracksDir: tracksDir,
+            covers: CoverCache(epubs.root),
           ),
         ),
       );
@@ -2253,6 +2265,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             digest: book.digest,
           );
           cached = true;
+          if (book.hasCover) {
+            unawaited(CoverCache(epubs.root).ensure(widget.api, book.id));
+          }
           if (mounted) setState(() => _savedOffline.add(book.id));
         } catch (error) {
           closePrepareDialog();
@@ -2697,6 +2712,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   sliver: SliverToBoxAdapter(
                     child: _ContinueReadingRow(
                       api: widget.api,
+                      covers: _offlineRoot == null
+                          ? null
+                          : CoverCache(_offlineRoot!),
                       books: continueReadingBooks(_catalogueBooks),
                       openingBookId: _openingBookId,
                       onOpen: _openBook,
@@ -2721,6 +2739,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       final book = books[index];
                       return _BookTile(
                         api: widget.api,
+                        covers: _offlineRoot == null
+                            ? null
+                            : CoverCache(_offlineRoot!),
                         book: book,
                         wide: wide,
                         savedOffline: _savedOffline.contains(book.id),
@@ -2746,6 +2767,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       final book = books[index];
                       return _CoverGridTile(
                         api: widget.api,
+                        covers: _offlineRoot == null
+                            ? null
+                            : CoverCache(_offlineRoot!),
                         book: book,
                         savedOffline: _savedOffline.contains(book.id),
                         opening: _openingBookId == book.id,
@@ -2823,9 +2847,11 @@ class _ContinueReadingRow extends StatelessWidget {
     required this.api,
     required this.books,
     required this.onOpen,
+    this.covers,
     this.openingBookId,
   });
   final ShelfApi api;
+  final CoverCache? covers;
   final List<Book> books;
   final int? openingBookId;
   final void Function(Book book) onOpen;
@@ -2864,29 +2890,17 @@ class _ContinueReadingRow extends StatelessWidget {
                           decoration: BoxDecoration(
                             border: Border.all(color: ink, width: 1.5),
                           ),
-                          child: book.hasCover
-                              ? Image.network(
-                                  api.base
-                                      .resolve('/api/v1/books/${book.id}/cover')
-                                      .toString(),
-                                  headers: api.readerHeaders,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, error, stack) =>
-                                      const ColoredBox(
-                                        color: paper,
-                                        child: Icon(
-                                          Icons.menu_book_outlined,
-                                          size: 28,
-                                        ),
-                                      ),
-                                )
-                              : const ColoredBox(
-                                  color: paper,
-                                  child: Icon(
-                                    Icons.menu_book_outlined,
-                                    size: 28,
-                                  ),
-                                ),
+                          child: BookCoverImage(
+                            api: api,
+                            bookId: book.id,
+                            hasCover: book.hasCover,
+                            cache: covers,
+                            fit: BoxFit.cover,
+                            placeholder: const ColoredBox(
+                              color: paper,
+                              child: Icon(Icons.menu_book_outlined, size: 28),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -2921,9 +2935,11 @@ class _CoverGridTile extends StatelessWidget {
     required this.savedOffline,
     required this.onOpen,
     required this.onManage,
+    this.covers,
     this.opening = false,
   });
   final ShelfApi api;
+  final CoverCache? covers;
   final Book book;
   final bool savedOffline;
   final bool opening;
@@ -2952,23 +2968,17 @@ class _CoverGridTile extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (book.hasCover)
-                      Image.network(
-                        api.base
-                            .resolve('/api/v1/books/${book.id}/cover')
-                            .toString(),
-                        headers: api.readerHeaders,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, error, stack) => const ColoredBox(
-                          color: paper,
-                          child: Icon(Icons.menu_book_outlined, size: 40),
-                        ),
-                      )
-                    else
-                      const ColoredBox(
+                    BookCoverImage(
+                      api: api,
+                      bookId: book.id,
+                      hasCover: book.hasCover,
+                      cache: covers,
+                      fit: BoxFit.cover,
+                      placeholder: const ColoredBox(
                         color: paper,
                         child: Icon(Icons.menu_book_outlined, size: 40),
                       ),
+                    ),
                     Positioned(
                       left: 0,
                       right: 0,
@@ -3073,10 +3083,12 @@ class _BookTile extends StatelessWidget {
     required this.savedOffline,
     required this.onOpen,
     required this.onManage,
+    this.covers,
     this.opening = false,
     this.openBusy = false,
   });
   final ShelfApi api;
+  final CoverCache? covers;
   final Book book;
   final bool wide;
   final bool savedOffline;
@@ -3132,14 +3144,19 @@ class _BookTile extends StatelessWidget {
         : 'Record progress';
     final showLocalIcon = book.opensInReader || book.opensAsAudiobook;
     final cover = book.hasCover
-        ? Image.network(
-            api.base.resolve('/api/v1/books/${book.id}/cover').toString(),
-            headers: api.readerHeaders,
+        ? BookCoverImage(
+            api: api,
+            bookId: book.id,
+            hasCover: true,
+            cache: covers,
             width: wide ? 110 : 88,
             height: wide ? 160 : 128,
             fit: BoxFit.cover,
-            errorBuilder: (_, error, stack) =>
-                const Icon(Icons.menu_book_outlined, size: 48, color: ink),
+            placeholder: const Icon(
+              Icons.menu_book_outlined,
+              size: 48,
+              color: ink,
+            ),
           )
         : null;
 

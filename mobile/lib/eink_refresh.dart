@@ -81,17 +81,21 @@ class EinkRefresh {
 
   /// [content] is the ink overlay in **physical** screen pixels
   /// (`left`, `top`, `width`, `height`) so the native host matches Flutter.
-  Future<void> beginInk({Map<String, double>? content}) async {
+  ///
+  /// Returns whether the native host attached. Callers must treat a false
+  /// result as Flutter-canvas ink (do not assume [isAccelerated] means live).
+  Future<bool> beginInk({Map<String, double>? content}) async {
     await ensureReady();
     hostLive = false;
-    if (_backend == 'noop') return;
+    if (_backend == 'noop') return false;
     _ensureStrokeListen();
     try {
-      await _channel.invokeMethod<void>('beginInk', content);
-      hostLive = true;
+      final ok = await _channel.invokeMethod<dynamic>('beginInk', content);
+      hostLive = ok == true;
     } catch (_) {
       hostLive = false;
     }
+    return hostLive;
   }
 
   Future<void> clearInkLayer() async {
