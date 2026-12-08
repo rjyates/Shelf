@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shelf_mobile/eink_refresh.dart';
@@ -10,6 +11,7 @@ void main() {
 
   setUp(() {
     log.clear();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           log.add(call);
@@ -27,6 +29,7 @@ void main() {
   });
 
   tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
@@ -66,6 +69,24 @@ void main() {
     expect(await refresh.beginInk(), isFalse);
     expect(refresh.hostLive, isFalse);
   });
+
+  test(
+    'beginInk null must not claim hostLive (legacy channel contract)',
+    () async {
+      // Old Dart code set hostLive=true on any non-throwing invoke, even when
+      // Kotlin returned null — that skipped Flutter capture with no live host.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'probe') return 'ratta_pw';
+            if (call.method == 'beginInk') return null;
+            return null;
+          });
+      final refresh = EinkRefresh(channel: channel);
+      expect(await refresh.ensureReady(), 'ratta_pw');
+      expect(await refresh.beginInk(), isFalse);
+      expect(refresh.hostLive, isFalse);
+    },
+  );
 
   test('channel errors keep noop-safe drawing path', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
