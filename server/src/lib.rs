@@ -883,6 +883,14 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
             patch(reader_data::patch_annotation).delete(reader_data::delete_annotation),
         )
         .route(
+            "/api/v1/books/{id}/dictionary-lookups",
+            get(reader_data::list_dictionary_lookups).post(reader_data::create_dictionary_lookup),
+        )
+        .route(
+            "/api/v1/dictionary-lookups",
+            get(reader_data::list_all_dictionary_lookups),
+        )
+        .route(
             "/api/v1/reader/preferences/{id}",
             get(reader_data::get_preferences)
                 .patch(reader_data::put_preferences)

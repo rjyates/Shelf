@@ -37,8 +37,9 @@ Shelf's shared EPUB reader is Book Orbit's Foliate/Vue reader hosted under `web/
 | Web OpenAI-compatible / Kokoro TTS | **Usable when configured** — Settings `#settings` providers; reader listen hidden until an enabled provider exists; synthesize proxied by Shelf; see `docs/research/m10-tts-listen-leverage.md` |
 | Browser SpeechSynthesis | Dropped for web (not BO’s path); system voices not required |
 | Mobile / e-ink listen | **Usable (M10 slices 4–5)** — server TTS when online + providers; MO read-along offline from cache; download progress; cover screensaver idle timeout in Settings |
-| Annotations, highlights, searchable/exportable notes | Persisted on Shelf; BO + e-ink Readium UI; export/search still Planned |
-| Bookmarks | Persisted on Shelf; BO + e-ink Readium UI |
+| Annotations, highlights, searchable/exportable notes | Persisted on Shelf; BO + e-ink Readium UI; **export / search / journal notebook UI Planned** (M18) — no Manage/Insights browser of all marks yet |
+| Bookmarks | Persisted on Shelf; BO + e-ink Readium UI; **cross-book notebook browser Planned** with annotations (M18) |
+| Dictionary Define lookup history | **Capture usable** — successful Define lookups sync to Shelf (`dictionary_lookups` via `/api/v1/books/{id}/dictionary-lookups` + account list); **vocabulary / history UI Planned** (M19) |
 | Reader preference sync across devices | Per-book + account defaults on Shelf; chrome pin stays local |
 | Kobo and KOReader integrations | **Usable (M12 slices 5–6 + 12–13)** — KOReader sessions + catalog/annotation hash sync; Kobo sessions + device-token store sync (init/library/state/download). Kepub conversion and Kobo store-proxy merge deferred — fly path [`m12-stats-and-integrations.md`](research/m12-stats-and-integrations.md) |
 | OPDS and Send-to-Kindle | **Usable** — OPDS Basic-auth catalog + download (`/api/v1/opds*`, Settings OPDS users); Send-to-Kindle SMTP + EPUB/PDF email with named multi-provider selection — fly path [`m12-stats-and-integrations.md`](research/m12-stats-and-integrations.md) |
@@ -92,6 +93,10 @@ Shelf's shared EPUB reader is Book Orbit's Foliate/Vue reader hosted under `web/
 
 17. **Metadata providers + multi-cover select** — **Absorbed into M11** (providers, field rules, auto-fetch/sync, multi-cover gallery).
 
+18. **Reader notebook UI (bookmarks + highlights/annotations)** — journal / Manage / Insights surface to browse, search, and export marks already stored on Shelf. Capture APIs already exist; this milestone is the UI/UX only. Does not block M13–M16.
+
+19. **Defined-words vocabulary UI** — browse words looked up via Define over time (and per book), using `dictionary_lookups` history. Capture sync ships ahead of this UI so live lookups are not lost. Does not block M13–M16. Capture note: [`docs/research/mobile-reader-future.md`](research/mobile-reader-future.md).
+
 **Explicitly out of milestones (REA closed):** clone `ThreadSampleEmr`; ship OpenCV/`librPainter`; port Wacom G12/G14/Lamy LUT catalogs; Notes HandWrite/PWCore EMR. Raw `/dev/ebc` DISPAREA is an **optional Nomad experiment** (`debug.shelf.ink.ebc`), not the default product path.
 
 Every milestone needs a branch/PR, meaningful tests, updated API contracts, and an accurate entry in the table above. Do not implement document parsers from scratch or provision paid services to fill a gap. Prefer one Flutter app with feature flags/profiles over forked products. Prefer Book Orbit's AGPL Foliate reader (with attribution) for the **web** experience; mobile EPUB reading is Readium-only.
@@ -102,6 +107,6 @@ Former M4/M5 ultra cuts, now shipped: connectivity outbox flush, HTTP 5xx enqueu
 
 ## EPUB / Foliate host handoff, 2026-11-02
 
-Shelf vendors Book Orbit's EPUB reader and Foliate under `web/orbit-reader/` and serves the Vite build from the Rust binary. Opening `/reader?id=` loads that SPA. Progress uses Shelf's location API. Bookmarks, annotations, and reader preferences/defaults hit Shelf SQLite APIs. Fonts, TTS backends, and media overlays remain stubbed locally where Shelf has no API yet.
+Shelf vendors Book Orbit's EPUB reader and Foliate under `web/orbit-reader/` and serves the Vite build from the Rust binary. Opening `/reader?id=` loads that SPA. Progress uses Shelf's location API. Bookmarks, annotations, dictionary Define lookups, and reader preferences/defaults hit Shelf SQLite APIs. Fonts, TTS backends, and media overlays remain stubbed locally where Shelf has no API yet.
 
 The previous epub.js page (`web/reader.js`) is no longer routed. Import bounds and digest rules from decision 0003 remain. Decision 0004 records the Book Orbit base. Web and mobile use one **Add book** EPUB import action (manual-entry UI and fixed byte ceilings removed earlier).

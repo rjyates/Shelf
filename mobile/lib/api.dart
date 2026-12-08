@@ -1255,6 +1255,36 @@ class ShelfApi {
     await request('books/$bookId/annotations/$annotationId', method: 'DELETE');
   }
 
+  /// Record a successful in-reader Define lookup for future vocabulary UI.
+  Future<Map<String, dynamic>> createDictionaryLookup(
+    int bookId, {
+    required String word,
+    String? language,
+    String? provider,
+    String? phonetic,
+    String? definitionPreview,
+    String? cfi,
+    String? chapterTitle,
+  }) async {
+    final data = await request(
+      'books/$bookId/dictionary-lookups',
+      method: 'POST',
+      body: {
+        'word': word,
+        'language': ?language,
+        'provider': ?provider,
+        'phonetic': ?phonetic,
+        'definitionPreview': ?definitionPreview,
+        'cfi': ?cfi,
+        'chapterTitle': ?chapterTitle,
+      },
+    );
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Dictionary lookup sync failed.');
+    }
+    return data;
+  }
+
   /// EPUB3 SMIL playlist for read-along (empty items when the book has none).
   Future<MediaOverlayPlaylist> mediaOverlayPlaylist(int bookId) async {
     // Large read-alongs need more than the default 15s API timeout while SMIL is parsed.

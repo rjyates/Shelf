@@ -1790,6 +1790,7 @@ onUnmounted(() => {
       :word="dictionaryWord"
       :position="dictionaryPosition"
       :lang="bookLanguage"
+      :book-id="bookId"
       @close="showDictionary = false"
     />
 

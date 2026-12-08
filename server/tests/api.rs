@@ -2614,6 +2614,109 @@ async fn bookmarks_annotations_and_reader_prefs_persist() {
 }
 
 #[tokio::test]
+async fn dictionary_lookups_persist_for_vocabulary_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("dictionary-lookups.db");
+    let app = shelf_server::app(path.clone()).unwrap();
+    let credentials = json!({"username":"lexicon","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book_id = call(
+        &app,
+        "POST",
+        "/api/v1/books",
+        json!({"title":"Lexicon","author":"Shelf","total_pages":10}),
+        Some(&token),
+    )
+    .await
+    .1["id"]
+        .as_i64()
+        .unwrap();
+    let book_path = format!("/api/v1/books/{book_id}/dictionary-lookups");
+
+    assert_eq!(
+        call(&app, "GET", &book_path, Value::Null, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&app, "GET", &book_path, Value::Null, Some(&token))
+            .await
+            .1,
+        json!([])
+    );
+
+    let (status, row) = call(
+        &app,
+        "POST",
+        &book_path,
+        json!({
+            "word":"candelabrum",
+            "language":"en",
+            "provider":"free-dictionary",
+            "phonetic":"/ˌkændəˈlæbrəm/",
+            "definitionPreview":"a large branched candlestick",
+            "cfi":"epubcfi(/6/2!/4)",
+            "chapterTitle":"Ch 1"
+        }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{row}");
+    assert_eq!(row["bookId"], book_id);
+    assert_eq!(row["word"], "candelabrum");
+    assert_eq!(row["provider"], "free-dictionary");
+    assert_eq!(row["definitionPreview"], "a large branched candlestick");
+
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &book_path,
+            json!({"word":"","language":"en"}),
+            Some(&token),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let listed = call(&app, "GET", &book_path, Value::Null, Some(&token))
+        .await
+        .1;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    let account = call(
+        &app,
+        "GET",
+        "/api/v1/dictionary-lookups",
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(account.as_array().unwrap().len(), 1);
+    assert_eq!(account[0]["word"], "candelabrum");
+
+    let restarted = shelf_server::app(path).unwrap();
+    let persisted = call(
+        &restarted,
+        "GET",
+        "/api/v1/dictionary-lookups",
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(persisted.as_array().unwrap().len(), 1);
+    assert_eq!(persisted[0]["chapterTitle"], "Ch 1");
+}
+
+#[tokio::test]
 async fn mp3_m4b_import_serve_audioms_and_range() {
     let temp = tempfile::tempdir().unwrap();
     let app = shelf_server::app(temp.path().join("audio.db")).unwrap();

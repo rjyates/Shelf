@@ -78,6 +78,7 @@ function isPersistPath(path: string): boolean {
     path.includes('/location') ||
     path.includes('/bookmarks') ||
     path.includes('/annotations') ||
+    path.includes('/dictionary-lookups') ||
     path.includes('/reader/preferences') ||
     path.includes('/reader/defaults') ||
     /\/books\/\d+\/progress$/.test(path)
