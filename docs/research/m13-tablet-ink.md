@@ -29,8 +29,8 @@ alone. See `inkNativeOwnsPen`.
 | # | Slice | Acceptance |
 | --- | --- | --- |
 | 1 | **G1 Surface backend** | **Done** — `surface` vs `ratta_pw` probe; OEM SPEED/A2/tip lead gated; Dart re-probe; fly-path + parity Partial |
-| 2 | **G1 regression tests** | Dart tests cover `surface` as accelerated, re-probe upgrade, ownership/`hostLive`; skill note for Surface vs Ratta |
-| 3 | **G2 Nomad golden** | Diagnose reports `oem_refresh` + `golden`; nomad-stylus marks Nomad G2#1; no invented Onyx/other OEM code |
+| 2 | **G1 regression tests** | **Done** — surface/re-probe/ownership tests + skill note |
+| 3 | **G2 Nomad golden** | **Done** — diagnose `oem_refresh`/`golden=nomad`; ledger marks Nomad G2#1; no invented Onyx |
 | 4 | **Close M13 docs** | Parity M13 usable; deferred G1/G2 rows updated; PR opened |
 
 ## Out of milestone

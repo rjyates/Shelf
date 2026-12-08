@@ -17,34 +17,39 @@ Mid-stroke “fill-in while drawing” experiments abandoned (see Do not retread
 
 Read **Do not retread** before changing ink. Older sections are historical.
 
-### Roadmap (drawing) — parity **milestone 13** (after M9–M12)
+### Roadmap (drawing) — parity **milestone 13**
 
-1. **G1 Generic Android tablet drawing** — one portable mid-stroke path (Surface /
-   Flutter) that works on any stylus Android tablet without OEM refresh APIs.
-   Nomad keeps its SPEED+A2 backend behind the same `EinkRefresh` contract.
-2. **G2 Golden tablets** — after the generic path is solid, deepen a few devices
-   that are open enough to hack (framework / EPD / binder access). Nomad is the
-   first golden; candidates later (e.g. Onyx `EpdController`) only when we can
-   smoke them the way we did Nomad. Do not invent backends from datasheets alone.
+1. **G1 Generic Android tablet drawing** — **shipped** as backend `surface`:
+   same `InkHostView` mid-stroke path without OEM refresh APIs. Nomad keeps
+   SPEED+A2 behind `ratta_pw` on the same `EinkRefresh` contract.
+2. **G2 Golden tablets** — **Nomad = golden #1** (`diagnose.golden=nomad`,
+   `oem_refresh=true`). Further devices (e.g. Onyx `EpdController`) only when
+   we can smoke them the way we did Nomad. Do not invent backends from
+   datasheets alone. Fly path: [`m13-tablet-ink.md`](m13-tablet-ink.md).
 
 ---
 
 ## Current product behavior
 
-1. Probe Android for `getSystemService("eink")` or features `android.software.eink` /
-   `hteink` → backend id `ratta_pw` (means “Shelf overlay on Ratta device”, not
-   Notes PWCore).
-2. Ink mode on: attach translucent `InkHostView` over the reader content rect;
-   `EinkManager.setScreenMode(SPEED=2)`; `View.setEinkUpdateMode(A2)` on the host;
-   harden WebView `user-select`; consume stylus in `MainActivity` (fingers still
-   page-turn).
+1. Probe (priority order):
+   - Ratta `getSystemService("eink")` or features `android.software.eink` /
+     `hteink` → `ratta_pw` (Shelf overlay + OEM; not Notes PWCore).
+   - Stylus `InputDevice` / handwriting feature → `surface` (host, no OEM).
+   - Else → `noop` (Flutter Canvas).
+2. Ink mode on (`surface` or `ratta_pw`): attach translucent `InkHostView` on
+   activity `android.R.id.content` over the reader content rect; harden WebView
+   `user-select`; consume stylus in `MainActivity` only when host ready (fingers
+   still page-turn). **`ratta_pw` only:** `EinkManager.setScreenMode(SPEED=2)` +
+   host A2.
 3. Mid-stroke: draw into a **transparent** host bitmap → one coalesced
-   `lockCanvas`/`present` per MotionEvent; tip lead (~28 ms velocity, max 14 px).
+   `lockCanvas`/`present` per MotionEvent; tip lead (~28 ms / max 14 px) on
+   `ratta_pw` only.
 4. Pen-up: emit stroke on `shelf.eink/strokes` for persistence; **no** soft refresh.
-5. Ink mode off: restore screen mode, soft DU once, remove host; Flutter paints
-   committed strokes. Live A2 looks thinner until this exit — accepted.
+5. Ink mode off: remove host; Flutter paints committed strokes. **`ratta_pw`
+   only:** restore screen mode + soft DU once. Live A2 looks thinner until exit
+   — accepted.
 
-LCD / `noop`: Flutter `InkOverlay` global pointer route + Canvas (no native host).
+`noop`: Flutter `InkOverlay` global pointer route + Canvas (no native host).
 
 ### Portability (honest)
 
@@ -142,8 +147,8 @@ In `mobile/lib/ink_pipeline.dart`: smoothstep, pressure→width, thin/EMA,
 
 | ID | Item | Notes |
 | --- | --- | --- |
-| G1 | Generic Android tablet mid-stroke drawing | **In progress** — `surface` backend; fly path `m13-tablet-ink.md` |
-| G2 | Golden-tablet backends | Nomad first (already golden); others only with hardware smoke |
+| G1 | Generic Android tablet mid-stroke drawing | **Shipped** — `surface` backend; fly path `m13-tablet-ink.md` |
+| G2 | Golden-tablet backends | **Nomad golden #1 shipped**; Onyx/others only with hardware smoke |
 | O5 | Shelf `HTEINK_IOC_DISPAREA` wrapper | **Experimental** behind `debug.shelf.ink.ebc=1` (see below) |
 | O10 | Azimuth×brush chisel | Optional feel |
 | O11 | Ink marks UI / clear-all | Product |

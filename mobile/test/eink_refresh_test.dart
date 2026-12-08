@@ -20,6 +20,8 @@ void main() {
             return <String, Object?>{
               'backend': 'ratta_pw',
               'path': 'shelf_surface_overlay',
+              'oem_refresh': true,
+              'golden': 'nomad',
             };
           }
           // Native beginInk returns whether the host attached.
@@ -40,7 +42,10 @@ void main() {
       final refresh = EinkRefresh(channel: channel);
       expect(await refresh.ensureReady(), 'ratta_pw');
       expect(refresh.isAccelerated, isTrue);
-      expect(await refresh.diagnose(), containsPair('backend', 'ratta_pw'));
+      final diag = await refresh.diagnose();
+      expect(diag, containsPair('backend', 'ratta_pw'));
+      expect(diag, containsPair('oem_refresh', true));
+      expect(diag, containsPair('golden', 'nomad'));
       expect(await refresh.beginInk(), isTrue);
       expect(refresh.hostLive, isTrue);
       expect(refresh.usesOemRefresh, isTrue);
