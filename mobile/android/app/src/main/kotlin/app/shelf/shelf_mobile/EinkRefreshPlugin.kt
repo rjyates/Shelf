@@ -103,8 +103,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       "beginInk" -> {
         @Suppress("UNCHECKED_CAST")
         val args = call.arguments as? Map<String, Any?>
-        beginInk(args)
-        result.success(null)
+        result.success(beginInk(args))
       }
       "clearInk" -> {
         inkHost?.clearInk()
@@ -163,8 +162,13 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     return backend
   }
 
-  private fun beginInk(args: Map<String, Any?>?) {
-    inkSession = true
+  /**
+   * Attach [InkHostView] on the **activity root**, above Flutter + Readium
+   * PlatformViews. Sibling-of-FlutterView placement left the Surface under the
+   * reader after Readium-only — stylus was consumed with nothing visible.
+   */
+  private fun beginInk(args: Map<String, Any?>?): Boolean {
+    inkSession = false
     hostReady = false
     clearStroke()
     lastStylusX = Float.NaN
@@ -173,7 +177,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     velX = 0f
     velY = 0f
     loggedStylus = false
-    if (probe() == "noop") return
+    if (probe() == "noop") return false
 
     hardenWebViewSelection()
     // System scribble waveform while inking (EinkManager.EINK_SCREEN_MODE_SPEED).
@@ -183,24 +187,19 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       ShelfEink.setScreenMode(ctxMode, ShelfEink.SCREEN_SPEED, gc = false)
     }
 
-    val flutter = findFlutterView(activityView)
-    if (flutter == null) {
-      Log.w(TAG, "beginInk: no FlutterView")
-      return
-    }
-    val parent = flutter.parent as? ViewGroup
-    if (parent == null) {
-      Log.w(TAG, "beginInk: FlutterView has no parent")
-      return
+    val root = inkOverlayParent()
+    if (root == null) {
+      Log.w(TAG, "beginInk: no overlay parent")
+      return false
     }
 
     teardownHostViewOnly()
-    val ctx = appContext ?: flutter.context
+    val ctx = appContext ?: root.context
     val host = InkHostView(ctx)
     inkHost = host
 
-    val flutterLoc = IntArray(2)
-    flutter.getLocationOnScreen(flutterLoc)
+    val rootLoc = IntArray(2)
+    root.getLocationOnScreen(rootLoc)
     val screenLeft = (args?.get("left") as? Number)?.toInt()
     val screenTop = (args?.get("top") as? Number)?.toInt()
     val boxW = (args?.get("width") as? Number)?.toInt()
@@ -209,10 +208,10 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       if (screenLeft != null && screenTop != null && boxW != null && boxH != null &&
         boxW > 1 && boxH > 1
       ) {
-        val marginL = (screenLeft - flutterLoc[0]).coerceAtLeast(0)
-        val marginT = (screenTop - flutterLoc[1]).coerceAtLeast(0)
-        Log.i(TAG, "beginInk overlay ${boxW}x$boxH margin=$marginL,$marginT")
-        if (parent is android.widget.FrameLayout) {
+        val marginL = (screenLeft - rootLoc[0]).coerceAtLeast(0)
+        val marginT = (screenTop - rootLoc[1]).coerceAtLeast(0)
+        Log.i(TAG, "beginInk overlay ${boxW}x$boxH margin=$marginL,$marginT root=${root.javaClass.simpleName}")
+        if (root is android.widget.FrameLayout) {
           android.widget.FrameLayout.LayoutParams(boxW, boxH).apply {
             leftMargin = marginL
             topMargin = marginT
@@ -224,13 +223,15 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
           }
         }
       } else {
-        Log.w(TAG, "beginInk: no content rect — full FlutterView")
+        Log.w(TAG, "beginInk: no content rect — full root")
         ViewGroup.LayoutParams(
           ViewGroup.LayoutParams.MATCH_PARENT,
           ViewGroup.LayoutParams.MATCH_PARENT,
         )
       }
-    parent.addView(host, lp)
+    root.addView(host, lp)
+    host.bringToFront()
+    inkSession = true
     host.post { bindHost(host) }
     if (ShelfEbc.wantExperiment()) {
       val ok = ShelfEbc.begin()
@@ -239,6 +240,16 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       ShelfEbc.end()
     }
     Log.i(TAG, "beginInk shelf overlay attached")
+    return true
+  }
+
+  /** Prefer the activity content root so the host sits above PlatformViews. */
+  private fun inkOverlayParent(): ViewGroup? {
+    val root = activityView ?: return null
+    val content =
+      root.findViewById<ViewGroup>(android.R.id.content)
+    if (content != null) return content
+    return root as? ViewGroup
   }
 
   private fun bindHost(host: InkHostView) {
@@ -291,7 +302,10 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
     if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) {
       return false
     }
-    val view = inkHost ?: findFlutterView(activityView) ?: return true
+    // Do not swallow the pen while the host is missing/unbound — that made
+    // ink mode a black hole after Readium covered the old FlutterView sibling.
+    val view = inkHost ?: return false
+    if (!hostReady) return false
     val loc = IntArray(2)
     view.getLocationOnScreen(loc)
     val x = ev.rawX - loc[0]

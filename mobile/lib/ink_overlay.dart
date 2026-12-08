@@ -38,8 +38,10 @@ class _InkOverlayState extends State<InkOverlay> {
   int? _strokeOriginMs;
   double? _prevWidth;
 
-  bool get _nativeOwnsPen =>
-      widget.refresh != null && widget.refresh!.isAccelerated;
+  /// Only skip Flutter capture when the native host actually attached.
+  /// `isAccelerated` alone left Nomad swallowing the pen with no visible host
+  /// after Readium covered the old FlutterView-sibling Surface.
+  bool get _nativeOwnsPen => widget.refresh != null && widget.refresh!.hostLive;
 
   bool _isStylus(PointerEvent event) =>
       event.kind == PointerDeviceKind.stylus ||

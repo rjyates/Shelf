@@ -20,6 +20,8 @@ void main() {
               'path': 'shelf_surface_overlay',
             };
           }
+          // Native beginInk returns whether the host attached.
+          if (call.method == 'beginInk') return true;
           return null;
         });
   });
@@ -36,7 +38,7 @@ void main() {
       expect(await refresh.ensureReady(), 'ratta_pw');
       expect(refresh.isAccelerated, isTrue);
       expect(await refresh.diagnose(), containsPair('backend', 'ratta_pw'));
-      await refresh.beginInk();
+      expect(await refresh.beginInk(), isTrue);
       expect(refresh.hostLive, isTrue);
       await refresh.clearInkLayer();
       await refresh.endInk();
@@ -51,6 +53,20 @@ void main() {
     },
   );
 
+  test('beginInk false keeps Flutter canvas ownership', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'probe') return 'ratta_pw';
+          if (call.method == 'beginInk') return false;
+          return null;
+        });
+    final refresh = EinkRefresh(channel: channel);
+    expect(await refresh.ensureReady(), 'ratta_pw');
+    expect(refresh.isAccelerated, isTrue);
+    expect(await refresh.beginInk(), isFalse);
+    expect(refresh.hostLive, isFalse);
+  });
+
   test('channel errors keep noop-safe drawing path', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -59,7 +75,7 @@ void main() {
         });
     final refresh = EinkRefresh(channel: channel);
     expect(await refresh.ensureReady(), 'noop');
-    await refresh.beginInk();
+    expect(await refresh.beginInk(), isFalse);
     expect(refresh.isAccelerated, isFalse);
     expect(refresh.hostLive, isFalse);
   });

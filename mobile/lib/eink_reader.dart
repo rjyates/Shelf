@@ -471,7 +471,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         unawaited(_persist(locator));
         _noteActivity();
         // Clear the native ink overlay on page turns (no PixelCopy — unsafe).
-        if (_inkMode && _einkRefresh.isAccelerated) {
+        if (_inkMode && _einkRefresh.hostLive) {
           unawaited(_einkRefresh.clearInkLayer());
         }
       });
@@ -1794,6 +1794,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       }
       await _einkRefresh.beginInk(content: content);
       if (!mounted) return;
+      // Enter ink mode even when native attach fails — Flutter canvas fallback.
       setState(() => _inkMode = true);
       return;
     }

@@ -51,7 +51,9 @@ class InkHostView(
     }
 
   init {
-    setZOrderMediaOverlay(true)
+    // Above Flutter + Readium PlatformView Surfaces. Media-overlay alone sat
+    // under the reader after Readium-only and made live ink invisible.
+    setZOrderOnTop(true)
     holder.setFormat(PixelFormat.TRANSLUCENT)
     holder.addCallback(this)
     isClickable = false
