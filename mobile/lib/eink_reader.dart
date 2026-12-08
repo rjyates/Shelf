@@ -827,6 +827,45 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     );
   }
 
+  Future<void> _recordDictionaryLookup(DictionaryResult result) async {
+    String? preview;
+    for (final entry in result.entries) {
+      for (final sense in entry.definitions) {
+        final text = sense.definition.trim();
+        if (text.isEmpty) continue;
+        preview = text.length <= 2000 ? text : text.substring(0, 2000);
+        break;
+      }
+      if (preview != null) break;
+    }
+    final body = <String, dynamic>{
+      'word': result.word,
+      'language': 'en',
+      'provider': result.provider,
+      'phonetic': ?result.phonetic,
+      'definitionPreview': ?preview,
+    };
+    try {
+      await widget.api.createDictionaryLookup(
+        widget.book.id,
+        word: result.word,
+        language: 'en',
+        provider: result.provider,
+        phonetic: result.phonetic,
+        definitionPreview: preview,
+      );
+    } catch (error) {
+      if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
+        await widget.outbox!.enqueue(
+          method: 'POST',
+          path: 'books/${widget.book.id}/dictionary-lookups',
+          body: body,
+        );
+      }
+      // Capture is best-effort — never interrupt the definition sheet.
+    }
+  }
+
   Future<void> _showDefinitionSheet(String selectedText) async {
     if (!mounted) return;
     final word = normalizeLookupWord(selectedText);
@@ -837,6 +876,13 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       return;
     }
 
+    final lookup = lookupDefinition(word).then((result) {
+      if (result != null) {
+        unawaited(_recordDictionaryLookup(result));
+      }
+      return result;
+    });
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -846,7 +892,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
           child: SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.5,
             child: FutureBuilder<DictionaryResult?>(
-              future: lookupDefinition(word),
+              future: lookup,
               builder: (context, snapshot) {
                 const ink = Color(0xff111111);
                 Widget body;

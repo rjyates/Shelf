@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Volume2, RefreshCw } from '@lucide/vue'
 import type { DictionaryEntry, DictionaryResult } from '@bookorbit/types'
+import { api } from '@/lib/api'
 import { useDictionary } from '../composables/useDictionary'
 
 const { t } = useI18n()
@@ -11,6 +12,7 @@ const props = defineProps<{
   word: string
   position: { x: number; y: number; showBelow: boolean }
   lang: string
+  bookId: number
 }>()
 
 const emit = defineEmits<{
@@ -83,6 +85,31 @@ function updatePopoverPosition() {
   }
 }
 
+async function recordLookup(res: DictionaryResult) {
+  if (!Number.isFinite(props.bookId) || props.bookId < 1) return
+  const preview =
+    res.entries
+      .flatMap((entry) => entry.definitions)
+      .map((sense) => sense.definition.trim())
+      .find((text) => text.length > 0)
+      ?.slice(0, 2000) ?? null
+  try {
+    await api(`/api/v1/books/${props.bookId}/dictionary-lookups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        word: res.word,
+        language: props.lang,
+        provider: res.provider,
+        phonetic: res.phonetic,
+        definitionPreview: preview,
+      }),
+    })
+  } catch {
+    // Capture is best-effort for the future vocabulary UI.
+  }
+}
+
 async function fetchDefinition() {
   loading.value = true
   notFound.value = false
@@ -93,6 +120,7 @@ async function fetchDefinition() {
     const res = await lookup(props.word, props.lang)
     if (res) {
       result.value = res
+      void recordLookup(res)
     } else {
       notFound.value = true
     }

@@ -34,7 +34,7 @@ Shelf already shows chapter (when known) + % when chrome is up.
 | Clock while reading (optional) | No |
 | Font / layout (Aa): size, font, margins, spacing, orientation, theme | Partial / missing as a unified Aa sheet |
 | Go to: TOC, cover, beginning, page/location | Incomplete vs Kindle |
-| Bookmarks / notebook (notes + highlights list) | Bookmarks + highlights exist; notebook polish TBD |
+| Bookmarks / notebook (notes + highlights list) | **Possible future (parity M18)** — marks already sync to Shelf; no journal/Manage/Insights notebook browser yet (in-reader lists only). Prefer a searchable notebook when users need all bookmarks/highlights outside the open book. |
 | Search in book | No |
 | Share / Goodreads | No (store-oriented; low priority for self-hosted) |
 
@@ -44,7 +44,8 @@ Shelf already shows chapter (when known) + % when chrome is up.
 
 | Idea | Notes |
 | --- | --- |
-| Dictionary on long-press | **Done (online):** selection **Define** → in-reader sheet via Free Dictionary API with Wiktionary fallback (same providers as Book Orbit). |
+| Dictionary on long-press | **Done (online):** selection **Define** → in-reader sheet via Free Dictionary API with Wiktionary fallback (same providers as Book Orbit). Successful lookups sync to Shelf (`dictionary_lookups`). |
+| Defined-words vocabulary / history UI | **Possible future (parity M19)** — browse every word defined over time (and per book). Capture API already records lookups; do not rebuild capture when shipping this UI. |
 | Offline / bundled dictionary | **Possible future** — ship a local pack (e.g. StarDict or similar) so Define works air-gapped on Nomad. Deferred from the online Define pass: not feasible as a small change (asset size, packaging, license, and lookup wiring). Prefer when offline reading needs define without network. |
 | Wikipedia / translation / web lookup | No |
 | X-Ray (people, terms, images) | No — heavy content enrichment |

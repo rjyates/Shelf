@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS annotations (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX IF NOT EXISTS annotations_book ON annotations(user_id, book_id);
+-- Successful in-reader Define lookups (web + mobile). History for a future vocabulary UI.
+CREATE TABLE IF NOT EXISTS dictionary_lookups (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  book_id INTEGER NOT NULL REFERENCES books(id),
+  word TEXT NOT NULL,
+  language TEXT NOT NULL DEFAULT 'en',
+  provider TEXT,
+  phonetic TEXT,
+  definition_preview TEXT,
+  cfi TEXT,
+  chapter_title TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS dictionary_lookups_book ON dictionary_lookups(user_id, book_id);
+CREATE INDEX IF NOT EXISTS dictionary_lookups_user_created ON dictionary_lookups(user_id, created_at);
 CREATE TABLE IF NOT EXISTS reader_preferences (
   user_id INTEGER NOT NULL REFERENCES users(id),
   book_id INTEGER NOT NULL REFERENCES books(id),

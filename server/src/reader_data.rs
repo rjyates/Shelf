@@ -712,3 +712,240 @@ pub(super) async fn delete_default_group(
         })
         .await
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NewDictionaryLookup {
+    word: String,
+    language: Option<String>,
+    provider: Option<String>,
+    phonetic: Option<String>,
+    definition_preview: Option<String>,
+    cfi: Option<String>,
+    chapter_title: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dictionary_lookup_json(
+    id: i64,
+    book_id: i64,
+    word: String,
+    language: String,
+    provider: Option<String>,
+    phonetic: Option<String>,
+    definition_preview: Option<String>,
+    cfi: Option<String>,
+    chapter_title: Option<String>,
+    created_at: String,
+) -> Value {
+    json!({
+        "id": id,
+        "bookId": book_id,
+        "word": word,
+        "language": language,
+        "provider": provider,
+        "phonetic": phonetic,
+        "definitionPreview": definition_preview,
+        "cfi": cfi,
+        "chapterTitle": chapter_title,
+        "createdAt": created_at,
+    })
+}
+
+fn validate_dictionary_lookup(body: &NewDictionaryLookup) -> ApiResult<(String, String)> {
+    let word = body.word.trim();
+    if word.is_empty() || word.len() > 128 || word.chars().any(char::is_control) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary word.",
+        ));
+    }
+    let language = body
+        .language
+        .as_deref()
+        .unwrap_or("en")
+        .trim()
+        .to_ascii_lowercase()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("en")
+        .to_string();
+    if language.is_empty()
+        || language.len() > 16
+        || language.chars().any(|c| !c.is_ascii_alphanumeric())
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary language.",
+        ));
+    }
+    if body
+        .provider
+        .as_ref()
+        .is_some_and(|p| p.len() > 64 || p.chars().any(char::is_control))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary provider.",
+        ));
+    }
+    if body
+        .phonetic
+        .as_ref()
+        .is_some_and(|p| p.len() > 256 || p.chars().any(char::is_control))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary phonetic.",
+        ));
+    }
+    if body
+        .definition_preview
+        .as_ref()
+        .is_some_and(|p| p.len() > 2000)
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary definition preview.",
+        ));
+    }
+    if body
+        .cfi
+        .as_ref()
+        .is_some_and(|c| c.len() > 4096 || c.chars().any(char::is_control))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary lookup position.",
+        ));
+    }
+    if body
+        .chapter_title
+        .as_ref()
+        .is_some_and(|t| t.len() > 500 || t.chars().any(char::is_control))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid dictionary chapter title.",
+        ));
+    }
+    Ok((word.to_string(), language))
+}
+
+pub(super) async fn list_dictionary_lookups(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(book_id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    state
+        .db(move |db| {
+            let user = authenticate(db, &headers)?;
+            owned_book(db, user, book_id)?;
+            let mut stmt = db.prepare(
+                "SELECT id,book_id,word,language,provider,phonetic,definition_preview,cfi,chapter_title,created_at
+                 FROM dictionary_lookups WHERE user_id=? AND book_id=? ORDER BY id",
+            )?;
+            let rows = stmt
+                .query_map(params![user, book_id], |r| {
+                    Ok(dictionary_lookup_json(
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Json(Value::Array(rows)))
+        })
+        .await
+}
+
+pub(super) async fn list_all_dictionary_lookups(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    state
+        .db(move |db| {
+            let user = authenticate(db, &headers)?;
+            let mut stmt = db.prepare(
+                "SELECT id,book_id,word,language,provider,phonetic,definition_preview,cfi,chapter_title,created_at
+                 FROM dictionary_lookups WHERE user_id=? ORDER BY id DESC LIMIT 500",
+            )?;
+            let rows = stmt
+                .query_map(params![user], |r| {
+                    Ok(dictionary_lookup_json(
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Json(Value::Array(rows)))
+        })
+        .await
+}
+
+pub(super) async fn create_dictionary_lookup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(book_id): Path<i64>,
+    Json(body): Json<NewDictionaryLookup>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let (word, language) = validate_dictionary_lookup(&body)?;
+    state
+        .db(move |db| {
+            let user = authenticate(db, &headers)?;
+            owned_book(db, user, book_id)?;
+            db.execute(
+                "INSERT INTO dictionary_lookups(
+                   user_id,book_id,word,language,provider,phonetic,definition_preview,cfi,chapter_title
+                 ) VALUES (?,?,?,?,?,?,?,?,?)",
+                params![
+                    user,
+                    book_id,
+                    word,
+                    language,
+                    body.provider,
+                    body.phonetic,
+                    body.definition_preview,
+                    body.cfi,
+                    body.chapter_title
+                ],
+            )?;
+            let id = db.last_insert_rowid();
+            let row = db.query_row(
+                "SELECT id,book_id,word,language,provider,phonetic,definition_preview,cfi,chapter_title,created_at
+                 FROM dictionary_lookups WHERE id=? AND user_id=?",
+                params![id, user],
+                |r| {
+                    Ok(dictionary_lookup_json(
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                },
+            )?;
+            Ok((StatusCode::CREATED, Json(row)))
+        })
+        .await
+}

@@ -3,7 +3,7 @@
   "info": {
     "title": "Shelf API",
     "version": "1.0.0",
-    "description": "Catalogue, manual page progress, authenticated EPUB import/download, shared reader positions, and persisted bookmarks/annotations/reader preferences."
+    "description": "Catalogue, manual page progress, authenticated EPUB import/download, shared reader positions, persisted bookmarks/annotations/reader preferences, and dictionary Define lookup history."
   },
   "servers": [
     {
@@ -1243,6 +1243,71 @@
           },
           "404": {
             "description": "Annotation not found"
+          }
+        }
+      }
+    },
+    "/books/{id}/dictionary-lookups": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned dictionary lookup array for this book (camelCase)"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "404": {
+            "description": "Book not found or not owned"
+          }
+        }
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Dictionary lookup recorded"
+          },
+          "400": {
+            "description": "Invalid dictionary lookup"
+          },
+          "401": {
+            "description": "No valid session"
+          },
+          "404": {
+            "description": "Book not found or not owned"
+          }
+        }
+      }
+    },
+    "/dictionary-lookups": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Recent account dictionary lookups (newest first, capped)"
+          },
+          "401": {
+            "description": "No valid session"
           }
         }
       }
