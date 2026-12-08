@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 
 import 'ink_stroke.dart';
 
-/// E-ink ink / refresh contract.
+/// E-ink / tablet ink contract (M13).
 ///
-/// Accelerated live ink is **Nomad / `ratta_pw` only** today: native
-/// [InkHostView] + SPEED/A2 (see `docs/research/nomad-stylus.md`). Elsewhere
-/// `noop` → Flutter Canvas in [InkOverlay]. Planned: generic Android tablet
-/// mid-stroke path, then golden-device OEM backends.
+/// Backends (native `probe`):
+/// - `ratta_pw` — Nomad golden: [InkHostView] + SPEED/A2 + tip lead
+/// - `surface` — generic stylus Android: [InkHostView] without OEM refresh
+/// - `noop` — Flutter Canvas in [InkOverlay]
+///
+/// See `docs/research/m13-tablet-ink.md` and `docs/research/nomad-stylus.md`.
 class EinkRefresh {
   EinkRefresh({MethodChannel? channel, EventChannel? strokes})
     : _channel = channel ?? const MethodChannel('shelf.eink/refresh'),
@@ -26,8 +28,11 @@ class EinkRefresh {
 
   String get backend => _backend;
 
-  /// True when native Shelf overlay owns mid-stroke paint.
+  /// True when a native Surface host may own mid-stroke (`surface` or `ratta_pw`).
   bool get isAccelerated => _backend != 'noop';
+
+  /// True when SPEED/A2/tip-lead OEM knobs apply (Nomad).
+  bool get usesOemRefresh => _backend == 'ratta_pw';
 
   /// Native-completed strokes (accelerated path).
   Stream<InkStroke> get nativeStrokes => _strokeController.stream;
@@ -87,6 +92,8 @@ class EinkRefresh {
   Future<bool> beginInk({Map<String, double>? content}) async {
     await ensureReady();
     hostLive = false;
+    // Native beginInk re-probes; mirror so a late stylus upgrades noop → surface.
+    await _refreshBackend();
     if (_backend == 'noop') return false;
     _ensureStrokeListen();
     try {
@@ -96,6 +103,19 @@ class EinkRefresh {
       hostLive = false;
     }
     return hostLive;
+  }
+
+  Future<void> _refreshBackend() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      _backend = 'noop';
+      return;
+    }
+    try {
+      final name = await _channel.invokeMethod<String>('probe');
+      _backend = (name == null || name.isEmpty) ? 'noop' : name;
+    } catch (_) {
+      _backend = 'noop';
+    }
   }
 
   Future<void> clearInkLayer() async {

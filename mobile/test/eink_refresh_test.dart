@@ -43,11 +43,13 @@ void main() {
       expect(await refresh.diagnose(), containsPair('backend', 'ratta_pw'));
       expect(await refresh.beginInk(), isTrue);
       expect(refresh.hostLive, isTrue);
+      expect(refresh.usesOemRefresh, isTrue);
       await refresh.clearInkLayer();
       await refresh.endInk();
       expect(log.map((c) => c.method), [
         'probe',
         'diagnose',
+        'probe', // beginInk re-probe
         'beginInk',
         'clearInk',
         'endInk',
@@ -55,6 +57,22 @@ void main() {
       expect(refresh.hostLive, isFalse);
     },
   );
+
+  test('surface backend is accelerated without OEM knobs', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          log.add(call);
+          if (call.method == 'probe') return 'surface';
+          if (call.method == 'beginInk') return true;
+          return null;
+        });
+    final refresh = EinkRefresh(channel: channel);
+    expect(await refresh.ensureReady(), 'surface');
+    expect(refresh.isAccelerated, isTrue);
+    expect(refresh.usesOemRefresh, isFalse);
+    expect(await refresh.beginInk(), isTrue);
+    expect(refresh.hostLive, isTrue);
+  });
 
   test('beginInk false keeps Flutter canvas ownership', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

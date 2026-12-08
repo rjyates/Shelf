@@ -3,10 +3,11 @@
 Device used for all physical smoke: `SN078F10019410` · Supernote Nomad · Android 11 /
 SDK 30 · build `eng.supern.20261019.184438`. Evidence: REA + `adb` / `getevent`.
 
-**Scope today:** accelerated live ink is **SuperNote Nomad only**. Physical
-smoke and OEM refresh knobs were proven on one device
-(`SN078F10019410`). Other Android tablets (LCD or e-ink) get Flutter Canvas
-via `noop` / `InkOverlay` — usable strokes, not Nomad tip feel.
+**Scope today (M13 G1):** Nomad keeps OEM SPEED+A2 (`ratta_pw`). Other stylus
+Android tablets use the same `InkHostView` Surface without OEM knobs
+(`surface`). No stylus / attach failure → Flutter Canvas (`noop`). Physical
+OEM smoke remains Nomad-only (`SN078F10019410`). Fly path:
+[`m13-tablet-ink.md`](m13-tablet-ink.md).
 
 **Shipped Nomad path (2026-11-04, ~0.15–0.2s tip lag):** translucent
 `InkHostView` + `ShelfEink` SPEED screen mode + A2 host update mode + tip lead.
@@ -49,14 +50,13 @@ LCD / `noop`: Flutter `InkOverlay` global pointer route + Canvas (no native host
 
 | Piece | Scope today |
 | --- | --- |
-| Flutter `InkOverlay` + stroke math (`ink_pipeline`) | Any Android / LCD `noop` |
-| Probe → `ratta_pw` + SPEED/A2 + tip lead | **Nomad / Ratta only** (proven) |
-| `InkHostView` Surface overlay without SPEED/A2 | Built, not productized as “generic tablet” yet |
+| Flutter `InkOverlay` + stroke math (`ink_pipeline`) | Fallback when `noop` or attach fails |
+| Probe → `ratta_pw` + SPEED/A2 + tip lead | **Nomad / Ratta only** (proven golden) |
+| Probe → `surface` (`InkHostView`, no OEM) | **G1** — stylus Android without Ratta features |
 
-Probe matching `eink` / `hteink` on a non-Nomad device may attach the overlay
-with no-op refresh → lag like plain Surface; that is **not** a supported
-backend. Treat non-Nomad as `noop` until the generic tablet path lands, then
-add golden backends one device at a time.
+Ratta (`hteink` / `eink` service) always wins over `surface`. Non-Ratta e-ink
+without a stylus InputDevice stays `noop` until a golden backend ships for that
+device (G2 — hardware + smoke required).
 
 ### What Notes / Atelier do (and what InkFlow does instead)
 
@@ -142,8 +142,8 @@ In `mobile/lib/ink_pipeline.dart`: smoothstep, pressure→width, thin/EMA,
 
 | ID | Item | Notes |
 | --- | --- | --- |
-| G1 | Generic Android tablet mid-stroke drawing | Portable path before more OEM backends |
-| G2 | Golden-tablet backends | Per device that we can physically hack; Nomad first |
+| G1 | Generic Android tablet mid-stroke drawing | **In progress** — `surface` backend; fly path `m13-tablet-ink.md` |
+| G2 | Golden-tablet backends | Nomad first (already golden); others only with hardware smoke |
 | O5 | Shelf `HTEINK_IOC_DISPAREA` wrapper | **Experimental** behind `debug.shelf.ink.ebc=1` (see below) |
 | O10 | Azimuth×brush chisel | Optional feel |
 | O11 | Ink marks UI / clear-all | Product |
