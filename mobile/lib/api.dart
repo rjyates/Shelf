@@ -274,6 +274,24 @@ class Book {
     }
     return isImported ? percentage >= 1 : pagesRead >= totalPages!;
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'author': author,
+    'total_pages': totalPages,
+    'pages_read': pagesRead,
+    'reading_status': readingStatus,
+    'has_cover': hasCover,
+    'percentage': percentage,
+    if (format != null) 'format': format,
+    if (digest != null) 'digest': digest,
+    if (position != null) 'position': position,
+    if (conversionStatus != null) 'conversion_status': conversionStatus,
+    if (conversionError != null) 'conversion_error': conversionError,
+    if (series != null) 'series': series,
+    if (seriesIndex != null) 'series_index': seriesIndex,
+  };
 }
 
 /// True when the book has real mid-read progress (web "Currently reading" parity).
@@ -364,6 +382,17 @@ class Work {
   bool get isBusy => status == 'queued' || status == 'processing';
   bool get isReady => status == 'ready';
   bool get isFailed => status == 'failed';
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'epub_book_id': epubBookId,
+    'audio_book_id': audioBookId,
+    if (readaloudBookId != null) 'readaloud_book_id': readaloudBookId,
+    'status': status,
+    if (stage != null) 'stage': stage,
+    'progress': progress,
+    if (error != null) 'error': error,
+  };
 }
 
 /// Library blurb: imported books have no page count (decision 0003), so mean progress replaces "pages turned".

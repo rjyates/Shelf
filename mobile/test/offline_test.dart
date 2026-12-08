@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shelf_mobile/api.dart';
+import 'package:shelf_mobile/catalogue_cache.dart';
 import 'package:shelf_mobile/connectivity.dart';
 import 'package:shelf_mobile/epub_store.dart';
 import 'package:shelf_mobile/reader.dart';
@@ -173,5 +174,66 @@ void main() {
       ], Uri.parse('https://shelf.example.com')),
       isFalse,
     );
+  });
+
+  test('catalogue cache round-trips imported books and works', () async {
+    const digest =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final book = Book.fromJson({
+      'id': 11,
+      'title': 'Candle',
+      'author': 'Author',
+      'total_pages': null,
+      'pages_read': 0,
+      'reading_status': 'open',
+      'format': 'epub',
+      'digest': digest,
+      'percentage': 0.25,
+      'position': 'epubcfi(/6/2!/4)',
+      'has_cover': true,
+    });
+    final work = Work.fromJson({
+      'id': 2,
+      'epub_book_id': 11,
+      'audio_book_id': 12,
+      'status': 'ready',
+      'progress': 1,
+    });
+    final cache = CatalogueCache(temp);
+    await cache.save(books: [book], works: [work]);
+    final loaded = await cache.load();
+    expect(loaded, isNotNull);
+    expect(loaded!.books.single.id, 11);
+    expect(loaded.books.single.percentage, 0.25);
+    expect(loaded.books.single.position, 'epubcfi(/6/2!/4)');
+    expect(loaded.works.single.epubBookId, 11);
+  });
+
+  test('outbox location overlays update cached catalogue progress', () {
+    const digest =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final books = [
+      Book.fromJson({
+        'id': 5,
+        'title': 'Offline',
+        'author': 'A',
+        'total_pages': null,
+        'pages_read': 0,
+        'reading_status': 'open',
+        'format': 'epub',
+        'digest': digest,
+        'percentage': 0.1,
+        'position': 'epubcfi(/6/2)',
+      }),
+    ];
+    final merged = applyOutboxToBooks(books, [
+      {
+        'method': 'POST',
+        'path': 'books/5/location',
+        'body': {'position': 'epubcfi(/6/4)', 'percentage': 0.55},
+      },
+    ]);
+    expect(merged.single.percentage, 0.55);
+    expect(merged.single.position, 'epubcfi(/6/4)');
   });
 }

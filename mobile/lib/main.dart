@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
 import 'audiobook_screen.dart';
+import 'catalogue_cache.dart';
 import 'companion.dart';
 import 'connectivity.dart';
 import 'display_profile.dart';
@@ -741,6 +742,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<AuthorInfo> _authors = [];
   List<CollectionInfo> _collections = [];
   bool _loading = true;
+  bool _offline = false;
   String? _error;
   late DisplayProfile _profile = widget.profile;
   final Set<int> _savedOffline = {};
@@ -864,7 +866,84 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _searchQuery.trim().isNotEmpty ||
       _statusChip != _StatusChip.all;
 
-  Future<void> _refresh() async {
+  Directory? get _offlineRoot {
+    final epubs = widget.epubs;
+    if (epubs != null) return epubs.root;
+    return widget.outbox?.root;
+  }
+
+  List<Book> _filterBooksLocally(List<Book> books) {
+    var out = books;
+    final author = _filterAuthor?.trim();
+    if (author != null && author.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.author == author) b,
+      ];
+    }
+    final series = _filterSeries?.trim();
+    if (series != null && series.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.series == series) b,
+      ];
+    }
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      out = [
+        for (final b in out)
+          if (b.title.toLowerCase().contains(q) ||
+              b.author.toLowerCase().contains(q))
+            b,
+      ];
+    }
+    if (_statusChip == _StatusChip.finished) {
+      out = [
+        for (final b in out)
+          if (b.isFinished) b,
+      ];
+    }
+    // shortcut: collection membership is server-side only; offline keeps unfiltered
+    // when that chip alone is active until collections are cached locally.
+    return out;
+  }
+
+  Future<bool> _openCachedCatalogue() async {
+    final root = _offlineRoot;
+    if (root == null) return false;
+    final cached = await CatalogueCache(root).load();
+    if (cached == null) return false;
+    var books = cached.books;
+    final works = cached.works;
+    final outbox = widget.outbox;
+    if (outbox != null) {
+      books = applyOutboxToBooks(books, await outbox.pending());
+      // Persist merged progress so the next cold start resumes correctly.
+      await CatalogueCache(root).save(books: books, works: works);
+    }
+    books = _filterBooksLocally(books);
+    final saved = await _cachedEpubs(books);
+    if (!mounted) return false;
+    setState(() {
+      _books = books;
+      _works = works;
+      _savedOffline
+        ..clear()
+        ..addAll(saved);
+      _loading = false;
+      _offline = true;
+      _error = null;
+    });
+    return true;
+  }
+
+  Future<void> _refresh({bool showLoading = false}) async {
+    if (showLoading && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       await _flushOutbox();
       final books = await widget.api.books(_activeQuery);
@@ -882,6 +961,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         collections = await widget.api.collections();
       } catch (_) {}
       final saved = await _cachedEpubs(books);
+      final root = _offlineRoot;
+      // Only snapshot the unfiltered shelf — filtered GETs are not a full library.
+      if (root != null && _activeQuery == null) {
+        await CatalogueCache(root).save(books: books, works: works);
+      }
       if (mounted) {
         setState(() {
           _books = books;
@@ -892,16 +976,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ..clear()
             ..addAll(saved);
           _loading = false;
+          _offline = false;
           _error = null;
         });
       }
     } catch (error) {
-      if (mounted) {
+      if (!mounted) return;
+      if (ShelfApi.isQueueFailure(error)) {
+        if (await _openCachedCatalogue()) return;
+        if (_books.isNotEmpty) {
+          setState(() {
+            _loading = false;
+            _offline = true;
+            _error = null;
+          });
+          return;
+        }
         setState(() {
-          _error = error.toString();
+          _error = 'Could not reach your server, and no saved library is on this device yet. Connect once while online, or Try again.';
           _loading = false;
+          _offline = true;
         });
+        return;
       }
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
     }
   }
 
@@ -2437,6 +2538,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
             ),
+            if (_offline && !_loading && _error == null)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Offline — downloaded books still open. Progress syncs when you reconnect.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: () => _refresh(showLoading: true),
+                        child: const Text('Try again'),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
+              ),
             if (_loading)
               const SliverFillRemaining(
                 hasScrollBody: false,
@@ -2464,7 +2586,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                       const SizedBox(height: 12),
                       FilledButton(
-                        onPressed: _refresh,
+                        onPressed: () => _refresh(showLoading: true),
                         child: const Text('Try again'),
                       ),
                     ],

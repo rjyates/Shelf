@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'comic_prefs.dart';
 import 'connectivity.dart';
+import 'dictionary.dart';
 import 'eink_refresh.dart';
 import 'epub_store.dart';
 import 'ink_overlay.dart';
@@ -826,6 +827,154 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     );
   }
 
+  Future<void> _showDefinitionSheet(String selectedText) async {
+    if (!mounted) return;
+    final word = normalizeLookupWord(selectedText);
+    if (word.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Select a word to define.')));
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xffffffff),
+      builder: (context) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.5,
+            child: FutureBuilder<DictionaryResult?>(
+              future: lookupDefinition(word),
+              builder: (context, snapshot) {
+                const ink = Color(0xff111111);
+                Widget body;
+                if (snapshot.connectionState != ConnectionState.done) {
+                  body = const Center(
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: ink,
+                      ),
+                    ),
+                  );
+                } else if (snapshot.hasError) {
+                  body = Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      snapshot.error.toString(),
+                      style: const TextStyle(color: ink, fontSize: 16),
+                    ),
+                  );
+                } else if (snapshot.data == null) {
+                  body = const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                      'No definition found.',
+                      style: TextStyle(color: ink, fontSize: 16),
+                    ),
+                  );
+                } else {
+                  final result = snapshot.data!;
+                  body = ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                    children: [
+                      for (final entry in result.entries) ...[
+                        if (entry.partOfSpeech.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12, bottom: 4),
+                            child: Text(
+                              entry.partOfSpeech,
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 14,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                        for (var i = 0; i < entry.definitions.length; i++) ...[
+                          Text(
+                            '${i + 1}. ${entry.definitions[i].definition}',
+                            style: const TextStyle(color: ink, fontSize: 16),
+                          ),
+                          if (entry.definitions[i].example != null)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 12,
+                                top: 4,
+                                bottom: 8,
+                              ),
+                              child: Text(
+                                '“${entry.definitions[i].example}”',
+                                style: const TextStyle(
+                                  color: ink,
+                                  fontSize: 14,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            )
+                          else
+                            const SizedBox(height: 8),
+                        ],
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        result.provider == 'free-dictionary'
+                            ? 'Source: Free Dictionary'
+                            : 'Source: Wiktionary',
+                        style: const TextStyle(color: ink, fontSize: 12),
+                      ),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              snapshot.data?.word ?? word,
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close, color: ink),
+                            tooltip: 'Close',
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (snapshot.data?.phonetic != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Text(
+                          snapshot.data!.phonetic!,
+                          style: const TextStyle(color: ink, fontSize: 14),
+                        ),
+                      ),
+                    Expanded(child: body),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showMarksSheet() async {
     if (!mounted) return;
     await showModalBottomSheet<void>(
@@ -1242,11 +1391,16 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
                     shouldShowControls: _showControls,
                     fontFamilyDeclarations: _libronFontFamilies,
                     selectionActions: const [
+                      SelectionAction(id: 'define', title: 'Define'),
                       SelectionAction(id: 'highlight', title: 'Highlight'),
                       SelectionAction(id: 'bookmark', title: 'Bookmark'),
                     ],
                     onSelectionAction: (event) {
-                      if (event.actionId == 'highlight') {
+                      if (event.actionId == 'define') {
+                        unawaited(
+                          _showDefinitionSheet(event.selectedText ?? ''),
+                        );
+                      } else if (event.actionId == 'highlight') {
                         unawaited(_addHighlight(event));
                       } else if (event.actionId == 'bookmark') {
                         _currentLocator = event.locator;
