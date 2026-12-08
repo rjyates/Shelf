@@ -1,6 +1,6 @@
 # M13 — Post-M8 drawing: generic tablet ink → golden OEM backends
 
-**Status:** active fly path on `feat/m13-tablet-ink`.  
+**Status:** **usable** on `feat/m13-tablet-ink` (G1 `surface` + G2 Nomad golden #1).  
 **Roadmap:** milestone **13** in [`docs/parity.md`](../parity.md).  
 **Ledger / do-not-retread:** [`nomad-stylus.md`](nomad-stylus.md).
 
@@ -31,7 +31,7 @@ alone. See `inkNativeOwnsPen`.
 | 1 | **G1 Surface backend** | **Done** — `surface` vs `ratta_pw` probe; OEM SPEED/A2/tip lead gated; Dart re-probe; fly-path + parity Partial |
 | 2 | **G1 regression tests** | **Done** — surface/re-probe/ownership tests + skill note |
 | 3 | **G2 Nomad golden** | **Done** — diagnose `oem_refresh`/`golden=nomad`; ledger marks Nomad G2#1; no invented Onyx |
-| 4 | **Close M13 docs** | Parity M13 usable; deferred G1/G2 rows updated; PR opened |
+| 4 | **Close M13 docs** | **Done** — parity usable; G1/G2 ledger closed for Nomad; further OEMs parked |
 
 ## Out of milestone
 
@@ -43,8 +43,8 @@ alone. See `inkNativeOwnsPen`.
 
 ## Acceptance (milestone-level)
 
-- [ ] Non-Ratta stylus Android selects `surface` and can attach live ink host
-- [ ] Nomad still selects `ratta_pw` with SPEED+A2+tip lead
-- [ ] Flutter Canvas remains fallback when probe is `noop` or attach fails
-- [ ] Tests lock the Dart seams CI can see; device EMR smoke stays manual
-- [ ] Docs: this file + parity + nomad-stylus agree on G1/G2 status
+- [x] Non-Ratta stylus Android selects `surface` and can attach live ink host
+- [x] Nomad still selects `ratta_pw` with SPEED+A2+tip lead
+- [x] Flutter Canvas remains fallback when probe is `noop` or attach fails
+- [x] Tests lock the Dart seams CI can see; device EMR smoke stays manual
+- [x] Docs: this file + parity + nomad-stylus agree on G1/G2 status
