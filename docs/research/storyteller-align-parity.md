@@ -208,7 +208,7 @@ Ordered for **complete** Storyteller readalong parity on the CTC path — not "l
 | Merge & Combine, one library card, live progress, Compose-only, CTC-only image | **done** |
 | Four Lamps CI gate | **done** |
 | RotK brownfield long-book measure | **owed** — `probe/rotk_full.stem` intact; rebuild SoT image then STEM-reuse re-SYNC + SMIL histogram |
-| M14 native Rust CTC emit | Roadmap (`docs/parity.md`) — not required for ST align parity |
+| M14 native Rust CTC emit | Partial — STEM harness + Lamp golden (`docs/research/m14-ctc-emit.md`); Rust emit not started; not required for ST align parity |
 
 ---
 
