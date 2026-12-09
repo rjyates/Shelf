@@ -371,6 +371,59 @@ pub fn decode_stem_frame_range(
 /// Storyteller `EmissionsReader` / `emit/fs.ts` `BLOCK_FRAMES`.
 pub const BLOCK_FRAMES: usize = 1000;
 
+/// Max |a−b| over aligned dense/sparse-decoded emission values.
+/// Returns `None` when frame/class counts differ.
+pub fn emissions_max_abs_diff(a: &Emissions, b: &Emissions) -> Option<f32> {
+    if a.frames != b.frames || a.classes != b.classes || a.values.len() != b.values.len() {
+        return None;
+    }
+    let mut max = 0.0f32;
+    for (x, y) in a.values.iter().zip(b.values.iter()) {
+        let d = (x - y).abs();
+        if d > max {
+            max = d;
+        }
+    }
+    Some(max)
+}
+
+/// Header fields a Rust MMS emit must match against a ghost-story golden STEM.
+pub fn stem_header_matches_mms_golden(header: &StemHeader) -> Result<(), String> {
+    if header.version != 3 {
+        return Err(format!("STEM version {}; expected 3", header.version));
+    }
+    if header.encoding != StemEncoding::Dense {
+        return Err("STEM encoding; expected dense for MMS (vocab ≤ 128)".into());
+    }
+    if header.tokenizer_kind != TOKENIZER_NONE {
+        return Err(format!(
+            "STEM tokenizer {}; expected none (char MMS)",
+            header.tokenizer_kind
+        ));
+    }
+    if header.blank_index != 0 {
+        return Err(format!("blank_index {}; expected 0", header.blank_index));
+    }
+    if (header.timings.seconds_per_frame - 0.02).abs() > 1e-9 {
+        return Err(format!(
+            "seconds_per_frame {}; expected 0.02",
+            header.timings.seconds_per_frame
+        ));
+    }
+    if header.classes != header.vocab.len() {
+        return Err(format!(
+            "classes {} != vocab {}",
+            header.classes,
+            header.vocab.len()
+        ));
+    }
+    if !header.vocab.contains_key("<blank>") {
+        return Err("vocab missing <blank>".into());
+    }
+    reject_subword_tokenizer(header.tokenizer_kind)?;
+    Ok(())
+}
+
 /// ST `EmissionsReader.blocks` for one STEM file: yield ≤[`BLOCK_FRAMES`] decoded
 /// chunks. Full-file [`decode_stem_bytes`] / [`decode_stem_file`] stay available.
 pub fn stem_blocks<'a>(header: &'a StemHeader, file_bytes: &'a [u8]) -> StemBlocks<'a> {
@@ -567,5 +620,93 @@ mod tests {
             let back = f16_to_f32(f32_to_f16_bits(v));
             assert!((back - v).abs() < 1e-3, "{v} -> {back}");
         }
+    }
+
+    fn lamp_stem_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../samples/align-smoke/ctc-emit/Lamp_and_Rain.stem")
+    }
+
+    fn lamp_emit_meta_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../samples/align-smoke/ctc-emit/Lamp_and_Rain.emit.json")
+    }
+
+    /// Ghost-story MMS golden: locks STEM contract for M14 Rust emit.
+    #[test]
+    fn ghost_story_lamp_stem_matches_mms_golden_contract() {
+        use sha2::{Digest, Sha256};
+        let path = lamp_stem_path();
+        assert!(
+            path.is_file(),
+            "missing golden STEM {path:?}; run scripts/capture_ctc_stem_fixture.py"
+        );
+        let meta_path = lamp_emit_meta_path();
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+        let expected = &meta["expected_header"];
+        let vocab = meta["vocab"].as_object().expect("vocab");
+
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&bytes)),
+            meta["stem_sha256"].as_str().unwrap(),
+            "STEM bytes drifted from emit.json; regenerate or update sha"
+        );
+
+        let (header, emissions) = decode_stem_bytes(&bytes).expect("decode golden");
+        stem_header_matches_mms_golden(&header).expect("mms contract");
+
+        assert_eq!(header.version, expected["version"].as_u64().unwrap() as u16);
+        assert_eq!(header.encoding, StemEncoding::Dense);
+        assert_eq!(
+            header.classes,
+            expected["vocab_size"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            header.num_frames,
+            expected["num_frames"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            header.blank_index,
+            expected["blank_index"].as_i64().unwrap() as i32
+        );
+        assert_eq!(header.top_k, 0);
+        assert_eq!(emissions.frames, header.num_frames);
+        assert_eq!(emissions.classes, header.classes);
+        assert_eq!(emissions.values.len(), header.num_frames * header.classes);
+
+        assert_eq!(header.vocab.len(), vocab.len());
+        for (tok, idx) in vocab {
+            assert_eq!(
+                header.vocab.get(tok).copied(),
+                Some(idx.as_i64().unwrap() as i32),
+                "token {tok}"
+            );
+        }
+
+        let spf = expected["seconds_per_frame"].as_f64().unwrap();
+        assert!((header.timings.seconds_per_frame - spf).abs() < 1e-12);
+        let start = expected["start_offset_seconds"].as_f64().unwrap();
+        let end = expected["end_offset_seconds"].as_f64().unwrap();
+        assert!((header.timings.start_offset_seconds - start).abs() < 1e-5);
+        assert!((header.timings.end_offset_seconds - end).abs() < 1e-5);
+
+        assert_eq!(emissions_max_abs_diff(&emissions, &emissions), Some(0.0));
+    }
+
+    #[test]
+    fn emissions_max_abs_diff_none_on_shape_mismatch() {
+        let a = Emissions {
+            values: vec![0.0, 1.0],
+            frames: 1,
+            classes: 2,
+        };
+        let b = Emissions {
+            values: vec![0.0],
+            frames: 1,
+            classes: 1,
+        };
+        assert_eq!(emissions_max_abs_diff(&a, &b), None);
     }
 }
