@@ -43,28 +43,30 @@ Shelf already: HTTP client (`ctc_emit.rs`), STEM decode (`stem.rs`), forced-alig
 
 ## Parity checklist (must not lose)
 
+Checked = locked by harness or existing Shelf code. Unchecked = still owed by Rust emit / swap.
+
 ### STEM format
-- [ ] Magic `STEM`, versions 1/2/3 decode (emit **v3**)
-- [ ] Dense f16 rows (`vocab ≤ 128`) and sparse top-K path (`vocab > 128`, topK=16)
-- [ ] Header timings: `seconds_per_frame`, `seconds_per_chunk`, `frames_per_chunk`, start/end offsets
-- [ ] Char tokenizer (`tokenizer_kind=0`); reject unigram for align (already in Shelf)
-- [ ] Vocab map token→index; blank index; classes == vocab size
+- [x] Magic `STEM`, versions 1/2/3 decode (emit **v3**) — decode + Lamp golden
+- [x] Dense f16 rows (`vocab ≤ 128`) — Lamp golden is dense 31-class; sparse top-K=16 path exists in decode, no sparse golden yet
+- [x] Header timings: `seconds_per_frame`, start/end offsets — asserted vs `Lamp_and_Rain.emit.json`
+- [x] Char tokenizer (`tokenizer_kind=0`); reject unigram for align (already in Shelf)
+- [x] Vocab map token→index; blank index; classes == vocab size — golden + `stem_header_matches_mms_golden`
 
 ### Emit behavior
-- [ ] Default model family `mms` (fp32 on CPU)
+- [ ] Default model family `mms` (fp32 on CPU) — Rust must reproduce
 - [ ] Optional `language` / `dtype` / audio `range` on job body (client already sends)
 - [ ] Multi-file book emit: same vocab/blank/spf across files (`emit_book`)
 - [ ] STEM cache reuse by `{audio}.stem` / sole `*.stem` in work dir
 - [ ] Devices: cpu; cuda; webgpu (AMD `:rocm` tag path)
 
 ### HTTP / ops (until in-process)
-- [ ] Bearer API key; capabilities probe before ready
-- [ ] Upload-by-sha; long-poll job with revision; download emissions by sha
-- [ ] Soft retry when poll connection drops (OOM restart)
-- [ ] Model install / cache under `/data/ghost-story`
+- [x] Bearer API key; capabilities probe before ready — `ctc_emit.rs` + entrypoint (keep until in-process)
+- [x] Upload-by-sha; long-poll job with revision; download emissions by sha — client already
+- [x] Soft retry when poll connection drops (OOM restart) — client already
+- [ ] Model install / cache under `/data/ghost-story` — or Rust-side ONNX cache equivalent
 
 ### Quality gates
-- [ ] Golden STEM fixture decode + compare helper (this harness)
+- [x] Golden STEM fixture decode + compare helper (`emissions_max_abs_diff`) — this harness
 - [ ] `four-lamps-combine` still PASS after swap
 - [ ] Optional RotK / private battery — not required to start; overnight Measure
 
@@ -75,7 +77,7 @@ Shelf already: HTTP client (`ctc_emit.rs`), STEM decode (`stem.rs`), forced-alig
 - Inventing a new emissions file format
 
 ## Acceptance (milestone-level)
-- [ ] Harness goldens + capture script in-tree; CI runs decode locks without GPU
+- [x] Harness goldens + capture script in-tree; CI runs decode locks without GPU
 - [ ] Rust emit matches golden STEM contract for Lamp_and_Rain
 - [ ] Production image can run Combine without Node ghost-story serve
 - [ ] Four Lamps gate green; parity.md marks M14 usable
