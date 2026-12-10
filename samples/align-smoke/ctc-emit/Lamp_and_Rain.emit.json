@@ -1,0 +1,80 @@
+{
+  "source": "@storyteller-platform/ghost-story@0.3.4",
+  "captured_via": "ghost-story serve /v1/emissions/jobs",
+  "device": "cpu",
+  "audio": "samples/align-smoke/Lamp_and_Rain.mp3",
+  "audio_sha256": "732e7fcc8467f6f7e190ff490209a65a7d00363093dd8552828554e13c6697ac",
+  "audio_bytes": 150141,
+  "stem_file": "Lamp_and_Rain.stem",
+  "stem_sha256": "d90fdc9c1d85095a44540dd6c046aa846920893d4144035313b90e9313534e98",
+  "stem_bytes": 55662,
+  "job_result": {
+    "run": {
+      "variant": "fp32",
+      "dtype": "fp32",
+      "device": "cpu",
+      "batchSize": 1,
+      "chunkSeconds": 25,
+      "startOffsetSeconds": -0.04,
+      "endOffsetSeconds": 0.04
+    },
+    "range": {
+      "start": 0,
+      "end": 17.946122
+    }
+  },
+  "expected_header": {
+    "version": 3,
+    "encoding": "dense",
+    "encoding_id": 1,
+    "vocab_size": 31,
+    "num_frames": 893,
+    "blank_index": 0,
+    "seconds_per_chunk": 17.881,
+    "frames_per_chunk": 893,
+    "seconds_per_frame": 0.02,
+    "frames_offset": 296,
+    "start_offset_seconds": -0.03999999910593033,
+    "end_offset_seconds": 0.03999999910593033,
+    "tokenizer_kind": 0,
+    "top_k": 0
+  },
+  "vocab": {
+    "<blank>": 0,
+    "<pad>": 1,
+    "</s>": 2,
+    "<unk>": 3,
+    "a": 4,
+    "i": 5,
+    "e": 6,
+    "n": 7,
+    "o": 8,
+    "u": 9,
+    "t": 10,
+    "s": 11,
+    "r": 12,
+    "m": 13,
+    "k": 14,
+    "l": 15,
+    "d": 16,
+    "g": 17,
+    "h": 18,
+    "y": 19,
+    "b": 20,
+    "p": 21,
+    "w": 22,
+    "c": 23,
+    "v": 24,
+    "j": 25,
+    "z": 26,
+    "f": 27,
+    "'": 28,
+    "q": 29,
+    "x": 30
+  },
+  "notes": [
+    "Redistributable TTS fixture (see samples/align-smoke/README.md).",
+    "Regenerate with: python3 scripts/capture_ctc_stem_fixture.py",
+    "Rust CTC emit must decode to the same header contract and match frame logits within f16 tolerance."
+  ]
+}

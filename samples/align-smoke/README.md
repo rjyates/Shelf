@@ -10,8 +10,11 @@ align path without waiting on a multi-hour audiobook.
 | `Lamp_and_Rain.epub` / `.mp3` | Short (~18s) single-chapter packaging smoke |
 | `Four_Lamps.epub` / `.mp3` | Multi-chapter (~6 min, 4 spine XHTML) for page-turn / desync QA |
 | `Four_Lamps_script.txt` | Narration text used to regenerate the longer MP3 |
+| `ctc-emit/Lamp_and_Rain.stem` (+ `.emit.json`) | Ghost-story MMS STEM golden for M14 emit harness |
 
 Rights: original Shelf wording + synthetic speech. Safe to keep in-tree.
+Regenerate the STEM golden with `python3 scripts/capture_ctc_stem_fixture.py`
+against a healthy Compose stack (see [`docs/research/m14-ctc-emit.md`](../../docs/research/m14-ctc-emit.md)).
 Prefer **Four Lamps** for highlighting across chapter boundaries; **Lamp and Rain** for a fast SMIL/OPF check.
 
 **CI gate:** `Four_Lamps.{epub,mp3}` is the required PR Combine regression
