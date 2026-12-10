@@ -150,6 +150,8 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertNotIn("success()", publish)
         self.assertIn("needs.plan.outputs.server == 'true' || needs.plan.outputs.mobile == 'true'", publish)
         self.assertNotIn("needs.plan.outputs.server == 'true' && needs.plan.outputs.mobile == 'true'", publish)
+        self.assertIn("docker/setup-qemu-action", publish)
+        self.assertIn("docker/setup-buildx-action", publish)
         for job, condition in (
             ("server", "needs: plan\n    if: needs.plan.outputs.server == 'true'"),
             ("server-image", "needs: plan\n    if: needs.plan.outputs.server == 'true'"),
@@ -159,6 +161,14 @@ class PublishWorkflowTests(unittest.TestCase):
             ("ios", "needs: [plan, mobile]\n    if: false"),
         ):
             self.assertIn(f"  {job}:\n    {condition}\n", workflow)
+
+    def test_publish_pushes_cuda_and_rocm_gpu_tags(self):
+        self.assertEqual(publish.GPU_VARIANTS, ("cuda", "rocm"))
+        self.assertEqual(publish.major_minor("1.2.3"), "1.2")
+        src = Path(__file__).parents[1].joinpath("scripts/publish.py").read_text(encoding="utf-8")
+        self.assertIn("publish_gpu_variant_images", src)
+        self.assertIn("SHELF_GPU_VARIANT=", src)
+        self.assertIn("linux/amd64,linux/arm64", src)
 
 
 class ImageIndexTests(unittest.TestCase):

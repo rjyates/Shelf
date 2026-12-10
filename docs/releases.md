@@ -28,7 +28,7 @@ Publication compares with the latest reachable component tag so an earlier faile
 
 ## Artifacts
 
-The server workflow exports the amd64 and arm64 images it tested. The publishing job loads those images and pushes one multi-architecture index for the exact-version, major/minor, and latest tags. The release contains a pinned Compose file, image digests and source revision, a generated `CHANGELOG.md`, and `SHA256SUMS`.
+The server workflow exports the amd64 and arm64 images it tested. The publishing job loads those images and pushes one multi-architecture index for the exact-version, major/minor, and latest tags. The same job then `docker buildx build`s multi-arch `:cuda` and `:rocm` siblings from that release SHA (`SHELF_GPU_VARIANT`, plus `X.Y.Z-*` / `X.Y-*` aliases). Those GPU tags are not runner-smoke-tested (no discrete GPU on GHA); `:latest` stays the tested CPU image. The release contains a pinned Compose file, image digests and source revision, a generated `CHANGELOG.md`, and `SHA256SUMS`.
 
 GitHub initially creates GHCR packages as private even when the repository is public. After the first image push, set the `shelf-server` package visibility to public in GitHub's package settings. The workflow checks anonymous image access before announcing a server release and fails with instructions if the package is still private. Rerun that main workflow after changing visibility. This is a one-time package setting, not a requirement for people installing Shelf.
 
