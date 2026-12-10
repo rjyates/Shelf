@@ -59,7 +59,7 @@ group_add:
   - video
 ```
 
-Building from this repo: set `build.args.SHELF_GPU_VARIANT` to `cuda` or `rocm` (same comments in `compose.yaml`). Override device anytime with `GHOST_STORY_DEVICE=cpu|cuda|webgpu|auto`; the entrypoint falls back to CPU if device nodes are missing. Publishing `:cuda` / `:rocm` to GHCR is the same CI path as `:latest` once those tags are wired on main.
+Building from this repo: set `build.args.SHELF_GPU_VARIANT` to `cuda` or `rocm` (same comments in `compose.yaml`). Override device anytime with `GHOST_STORY_DEVICE=cpu|cuda|webgpu|auto`; the entrypoint falls back to CPU if device nodes are missing. Each server release also pushes multi-arch `:cuda` / `:rocm` (plus `X.Y.Z-cuda` / `X.Y.Z-rocm`) from the same SHA with `SHELF_GPU_VARIANT`; `:latest` remains the smoke-tested CPU image.
 
 ### Build the unreleased source
 

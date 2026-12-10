@@ -7,6 +7,11 @@ import tempfile
 from pathlib import Path
 from ci import notes
 
+# Sibling images: same release SHA as the tested CPU tarball, built with Mesa/Vulkan
+# (or CUDA defaults). GHA runners cannot exercise WebGPU/CUDA, so these are not
+# smoke-tested the way :latest is — they only differ by SHELF_GPU_VARIANT packages.
+GPU_VARIANTS = ("cuda", "rocm")
+
 
 def run(*args):
     subprocess.run(args, check=True)
@@ -24,6 +29,41 @@ def released_platforms(manifest):
     if found != {"linux/amd64", "linux/arm64"}:
         raise RuntimeError(f"Server image must include linux/amd64 and linux/arm64, found {', '.join(sorted(found)) or 'none'}")
     return platforms
+
+
+def major_minor(version):
+    parts = version.split(".")
+    return f"{parts[0]}.{parts[1]}"
+
+
+def publish_gpu_variant_images(image, version):
+    """Push multi-arch :cuda / :rocm (and versioned aliases) for this server release."""
+    mm = major_minor(version)
+    for variant in GPU_VARIANTS:
+        tags = [
+            f"{image}:{variant}",
+            f"{image}:{version}-{variant}",
+            f"{image}:{mm}-{variant}",
+        ]
+        cmd = [
+            "docker",
+            "buildx",
+            "build",
+            "--platform",
+            "linux/amd64,linux/arm64",
+            "-f",
+            "deploy/Dockerfile",
+            "--build-arg",
+            f"SHELF_GPU_VARIANT={variant}",
+            "--build-arg",
+            f"VERSION={version}",
+            "--provenance=false",
+            "--sbom=false",
+        ]
+        for tag in tags:
+            cmd.extend(["-t", tag])
+        cmd.extend(["--push", "."])
+        run(*cmd)
 
 
 def publish(component, plan):
@@ -55,8 +95,9 @@ def publish(component, plan):
             run("docker", "tag", source, ref)
             run("docker", "push", ref)
             refs.append(ref)
-        for alias in (version, f"{version.split('.')[0]}.{version.split('.')[1]}", "latest"):
+        for alias in (version, major_minor(version), "latest"):
             run("docker", "buildx", "imagetools", "create", "-t", f"{image}:{alias}", *refs)
+        publish_gpu_variant_images(image, version)
         compose = out / "compose.yaml"
         compose.write_text(Path("compose.yaml").read_text().replace("ghcr.io/rjyates/shelf-server:latest", f"{image}:{version}"), encoding="utf-8")
         run("docker", "pull", f"{image}:{version}")
