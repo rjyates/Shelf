@@ -54,6 +54,8 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
   private var velX = 0f
   private var velY = 0f
   private var strokeTool = "stylus"
+  /** UI tool override: `pen`, `eraser`, or `select` (passthrough). */
+  private var uiInkTool = "pen"
   private var strokeOriginMs = 0L
   private var loggedStylus = false
   private val strokePts = ArrayList<HashMap<String, Any>>(256)
@@ -114,6 +116,18 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
       }
       "clearInk" -> {
         inkHost?.clearInk()
+        result.success(null)
+      }
+      "setInkTool" -> {
+        val tool = call.arguments as? String ?: "pen"
+        uiInkTool =
+          when (tool) {
+            "eraser", "select" -> tool
+            else -> "pen"
+          }
+        // Select: hide host so Flutter paints + hit-tests committed strokes.
+        inkHost?.visibility =
+          if (uiInkTool == "select") View.INVISIBLE else View.VISIBLE
         result.success(null)
       }
       "endInk" -> {
@@ -218,6 +232,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
   private fun beginInk(args: Map<String, Any?>?): Boolean {
     inkSession = false
     hostReady = false
+    uiInkTool = "pen"
     clearStroke()
     lastStylusX = Float.NaN
     lastStylusY = Float.NaN
@@ -351,6 +366,8 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
 
   fun onMotionEvent(ev: MotionEvent): Boolean {
     if (!inkSession || backend == BACKEND_NOOP) return false
+    // Select tool: do not consume — Flutter InkOverlay hit-tests strokes.
+    if (uiInkTool == "select") return false
     val idx = ev.actionIndex
     val tool = ev.getToolType(idx)
     if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) {
@@ -372,7 +389,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
         0f
       }
     val orientation = ev.orientation
-    val eraser = tool == MotionEvent.TOOL_TYPE_ERASER
+    val eraser = tool == MotionEvent.TOOL_TYPE_ERASER || uiInkTool == "eraser"
     val now = ev.eventTime
     val width = (1.2f + pressure * 3.8f).coerceIn(1.2f, 5f)
     if (!loggedStylus) {
@@ -605,6 +622,7 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
   private fun endInk() {
     inkSession = false
     hostReady = false
+    uiInkTool = "pen"
     clearStroke()
     lastStylusX = Float.NaN
     lastStylusY = Float.NaN
