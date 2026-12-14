@@ -16,6 +16,7 @@ import 'connectivity.dart';
 import 'display_profile.dart';
 import 'eink_reader.dart';
 import 'epub_store.dart';
+import 'insights_screen.dart';
 import 'settings_screen.dart';
 import 'session_store.dart';
 import 'sync_outbox.dart';
@@ -2442,6 +2443,11 @@ class _LibraryScreenState extends State<LibraryScreen>
             tooltip: 'Apply scope',
             onPressed: _applyScope,
             icon: const Icon(Icons.filter_alt_outlined, size: 26),
+          ),
+          IconButton(
+            tooltip: 'Insights',
+            onPressed: () => openInsightsScreen(context: context, api: widget.api),
+            icon: const Icon(Icons.insights_outlined, size: 26),
           ),
           IconButton(
             tooltip: 'Settings',

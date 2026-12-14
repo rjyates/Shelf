@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'android_update.dart';
 import 'api.dart';
 import 'display_profile.dart';
+import 'insights_screen.dart';
 import 'screensaver_prefs.dart';
 
 const _ink = Color(0xff111111);
@@ -137,6 +138,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
           if (signedIn) ...[
+            const SizedBox(height: 28),
+            Text('Reading', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Insights'),
+              subtitle: const Text('Streaks, pace, sessions, and achievements'),
+              onTap: () {
+                final api = widget.api;
+                if (api == null) return;
+                openInsightsScreen(context: context, api: api);
+              },
+            ),
             const SizedBox(height: 28),
             Text('Library', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),

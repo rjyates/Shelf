@@ -1142,6 +1142,60 @@ class ShelfApi {
     return data;
   }
 
+  /// Heatmap, sources, streak, and recent sessions for [from]..[to] (YYYY-MM-DD).
+  Future<Map<String, dynamic>> insightsReading({
+    String? from,
+    String? to,
+  }) async {
+    final q = <String>[];
+    if (from != null && from.isNotEmpty) {
+      q.add('from=${Uri.encodeQueryComponent(from)}');
+    }
+    if (to != null && to.isNotEmpty) {
+      q.add('to=${Uri.encodeQueryComponent(to)}');
+    }
+    final path = q.isEmpty
+        ? 'insights/reading'
+        : 'insights/reading?${q.join('&')}';
+    final data = await request(path);
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid reading insights payload.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> insightsWidgets() async {
+    final data = await request('insights/widgets');
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid insights widgets payload.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> insightsLibrary() async {
+    final data = await request('insights/library');
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid library insights payload.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> readingPrefs() async {
+    final data = await request('reading-prefs');
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid reading prefs payload.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> catalogueStats() async {
+    final data = await request('stats');
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid stats payload.');
+    }
+    return data;
+  }
+
   Future<Map<String, dynamic>> audiobookManifest(int bookId) async {
     final data = await request('audiobooks/$bookId/manifest');
     if (data is! Map<String, dynamic>) {
