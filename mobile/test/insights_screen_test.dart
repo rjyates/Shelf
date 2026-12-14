@@ -4,22 +4,22 @@ import 'package:shelf_mobile/insights_screen.dart';
 void main() {
   test('insightsRangeBounds covers inclusive windows', () {
     final now = DateTime.utc(2026, 12, 14);
-    expect(
-      insightsRangeBounds(InsightsRangePreset.d7, now: now),
-      (from: '2026-12-08', to: '2026-12-14'),
-    );
-    expect(
-      insightsRangeBounds(InsightsRangePreset.d30, now: now),
-      (from: '2026-11-15', to: '2026-12-14'),
-    );
-    expect(
-      insightsRangeBounds(InsightsRangePreset.w26, now: now),
-      (from: '2026-06-16', to: '2026-12-14'),
-    );
-    expect(
-      insightsRangeBounds(InsightsRangePreset.all, now: now),
-      (from: '1970-01-01', to: '2026-12-14'),
-    );
+    expect(insightsRangeBounds(InsightsRangePreset.d7, now: now), (
+      from: '2026-12-08',
+      to: '2026-12-14',
+    ));
+    expect(insightsRangeBounds(InsightsRangePreset.d30, now: now), (
+      from: '2026-11-15',
+      to: '2026-12-14',
+    ));
+    expect(insightsRangeBounds(InsightsRangePreset.w26, now: now), (
+      from: '2026-06-16',
+      to: '2026-12-14',
+    ));
+    expect(insightsRangeBounds(InsightsRangePreset.all, now: now), (
+      from: '1970-01-01',
+      to: '2026-12-14',
+    ));
   });
 
   test('formatReadingDuration and heatmapLevel', () {

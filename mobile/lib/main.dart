@@ -793,7 +793,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     try {
       final results = await Connectivity().checkConnectivity();
       if (!mounted) return;
-      setState(() => _linkOnline = canReachShelfServer(results, widget.api.base));
+      setState(
+        () => _linkOnline = canReachShelfServer(results, widget.api.base),
+      );
     } catch (_) {}
   }
 
@@ -2435,10 +2437,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         automaticallyImplyLeading: false,
         title: const Text('shelf'),
         actions: [
-          SyncStatusButton(
-            status: _syncStatus,
-            onPressed: _runSync,
-          ),
+          SyncStatusButton(status: _syncStatus, onPressed: _runSync),
           IconButton(
             tooltip: 'Apply scope',
             onPressed: _applyScope,
@@ -2446,7 +2445,8 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
           IconButton(
             tooltip: 'Insights',
-            onPressed: () => openInsightsScreen(context: context, api: widget.api),
+            onPressed: () =>
+                openInsightsScreen(context: context, api: widget.api),
             icon: const Icon(Icons.insights_outlined, size: 26),
           ),
           IconButton(

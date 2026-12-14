@@ -25,14 +25,26 @@ String insightsRangeLabel(InsightsRangePreset preset) => switch (preset) {
   final today = now ?? DateTime.now().toUtc();
   final to = _ymd(today);
   return switch (preset) {
-    InsightsRangePreset.d7 => (from: _ymd(today.subtract(const Duration(days: 6))), to: to),
-    InsightsRangePreset.d30 => (from: _ymd(today.subtract(const Duration(days: 29))), to: to),
-    InsightsRangePreset.d90 => (from: _ymd(today.subtract(const Duration(days: 89))), to: to),
+    InsightsRangePreset.d7 => (
+      from: _ymd(today.subtract(const Duration(days: 6))),
+      to: to,
+    ),
+    InsightsRangePreset.d30 => (
+      from: _ymd(today.subtract(const Duration(days: 29))),
+      to: to,
+    ),
+    InsightsRangePreset.d90 => (
+      from: _ymd(today.subtract(const Duration(days: 89))),
+      to: to,
+    ),
     InsightsRangePreset.w26 => (
       from: _ymd(today.subtract(Duration(days: 7 * 26 - 1))),
       to: to,
     ),
-    InsightsRangePreset.y1 => (from: _ymd(today.subtract(const Duration(days: 364))), to: to),
+    InsightsRangePreset.y1 => (
+      from: _ymd(today.subtract(const Duration(days: 364))),
+      to: to,
+    ),
     InsightsRangePreset.all => (from: '1970-01-01', to: to),
   };
 }
@@ -183,12 +195,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
     }
 
     final reading = _reading ?? const <String, dynamic>{};
-    final streak = (reading['streak'] as Map?)?.cast<String, dynamic>() ??
+    final streak =
+        (reading['streak'] as Map?)?.cast<String, dynamic>() ??
         _widgetData('reading-streak');
     final heatmap = (reading['heatmap'] as List?) ?? const [];
     final sources =
         (reading['sourceDistribution'] as Map?)?.cast<String, dynamic>() ??
-            const {};
+        const {};
     final timeline = (reading['sessionTimeline'] as List?) ?? const [];
     final typicalWpm = _prefs?['typicalWpm'];
     final goal = _widgetData('reading-goal');
@@ -266,8 +279,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           )
         else
           for (final raw in timeline.take(12))
-            if (raw is Map)
-              _SessionRow(session: raw.cast<String, dynamic>()),
+            if (raw is Map) _SessionRow(session: raw.cast<String, dynamic>()),
         const SizedBox(height: 28),
         _sectionTitle(context, 'Shelf figures'),
         const SizedBox(height: 12),
@@ -406,7 +418,8 @@ class _PulseGrid extends StatelessWidget {
             Expanded(
               child: _PulseCard(
                 label: 'This month',
-                value: '${challenge?['progress'] ?? 0}/${challenge?['target'] ?? 2}',
+                value:
+                    '${challenge?['progress'] ?? 0}/${challenge?['target'] ?? 2}',
                 meta: challenge?['title']?.toString() ?? 'Finish two books',
               ),
             ),
@@ -417,16 +430,18 @@ class _PulseGrid extends StatelessWidget {
           _PulseCard(
             label: 'Reading DNA',
             value: dna!['archetype']?.toString() ?? 'Uncharted',
-            meta: [
-              dna!['lengthLabel'],
-              dna!['timeLabel'],
-              dna!['speedLabel'],
-            ].whereType<String>().where((s) => s.isNotEmpty && s != '—').join(' · '),
+            meta: [dna!['lengthLabel'], dna!['timeLabel'], dna!['speedLabel']]
+                .whereType<String>()
+                .where((s) => s.isNotEmpty && s != '—')
+                .join(' · '),
           ),
         ],
         if (last7.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text('Last seven days', style: Theme.of(context).textTheme.labelLarge),
+          Text(
+            'Last seven days',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -474,9 +489,7 @@ class _PulseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: _ink, width: 1.5),
-      ),
+      decoration: BoxDecoration(border: Border.all(color: _ink, width: 1.5)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
         child: Column(
@@ -484,10 +497,7 @@ class _PulseCard extends StatelessWidget {
           children: [
             Text(label, style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 4),
-            Text(
-              value,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
+            Text(value, style: Theme.of(context).textTheme.headlineSmall),
             if (meta.isNotEmpty) ...[
               const SizedBox(height: 2),
               Text(meta, style: Theme.of(context).textTheme.bodyMedium),
@@ -523,7 +533,9 @@ class _HeatmapStrip extends StatelessWidget {
       if (seconds > maxSeconds) maxSeconds = seconds;
     }
     // Show at most the last 84 days (~12 weeks) for density on phone.
-    final slice = parsed.length > 84 ? parsed.sublist(parsed.length - 84) : parsed;
+    final slice = parsed.length > 84
+        ? parsed.sublist(parsed.length - 84)
+        : parsed;
     return Wrap(
       spacing: 3,
       runSpacing: 3,
@@ -610,7 +622,10 @@ class _SourceBars extends StatelessWidget {
         ),
       );
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
   }
 }
 
@@ -689,8 +704,8 @@ class _LibraryHealth extends StatelessWidget {
     if (library == null) {
       return Text('—', style: Theme.of(context).textTheme.bodyMedium);
     }
-    final formats =
-        (library!['formatDistribution'] as Map?)?.cast<String, dynamic>();
+    final formats = (library!['formatDistribution'] as Map?)
+        ?.cast<String, dynamic>();
     final slices = formats?['slices'];
     final total = formats?['total'] ?? 0;
     if (slices is! List || slices.isEmpty) {
@@ -702,7 +717,10 @@ class _LibraryHealth extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Formats · $total titles', style: Theme.of(context).textTheme.labelLarge),
+        Text(
+          'Formats · $total titles',
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
         const SizedBox(height: 8),
         for (final raw in slices)
           if (raw is Map)

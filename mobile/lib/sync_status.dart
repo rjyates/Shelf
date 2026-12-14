@@ -65,11 +65,8 @@ class SyncStatusButton extends StatelessWidget {
                 width: 24,
                 height: 24,
                 filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) => Icon(
-                  Icons.menu_book_outlined,
-                  size: 24,
-                  color: tint,
-                ),
+                errorBuilder: (_, _, _) =>
+                    Icon(Icons.menu_book_outlined, size: 24, color: tint),
               ),
             ),
             if (status == SyncLinkStatus.syncing)
@@ -90,31 +87,19 @@ class SyncStatusButton extends StatelessWidget {
               Positioned(
                 right: 0,
                 bottom: 0,
-                child: Icon(
-                  Icons.close,
-                  size: 11,
-                  color: ink,
-                ),
+                child: Icon(Icons.close, size: 11, color: ink),
               )
             else if (status == SyncLinkStatus.pending)
               Positioned(
                 right: 0,
                 bottom: 0,
-                child: Icon(
-                  Icons.north_east,
-                  size: 11,
-                  color: ink,
-                ),
+                child: Icon(Icons.north_east, size: 11, color: ink),
               )
             else
               Positioned(
                 right: 0,
                 bottom: 0,
-                child: Icon(
-                  Icons.check,
-                  size: 11,
-                  color: ink,
-                ),
+                child: Icon(Icons.check, size: 11, color: ink),
               ),
           ],
         ),
