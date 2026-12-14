@@ -30,7 +30,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/app_icon.png
-    - assets/icon/app_icon_foreground.png
     - assets/LICENSE
     - assets/fonts/InstrumentSerif-LICENSE.txt
     - assets/fonts/IBMPlexSans-LICENSE.txt

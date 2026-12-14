@@ -26,10 +26,16 @@ String syncStatusTooltip(SyncLinkStatus status) => switch (status) {
   SyncLinkStatus.online => 'Connected — tap to sync',
 };
 
-/// Shelf mark + status cue beside the filter control; tap starts a sync.
-///
-/// Uses the transparent-bg foreground mark so tinting does not fill a black
-/// square (full `app_icon.png` is opaque black + white).
+/// Material cloud glyph for [status] — readable on e-ink without a tinted logo tile.
+IconData syncStatusIcon(SyncLinkStatus status) => switch (status) {
+  SyncLinkStatus.syncing => Icons.cloud_sync_outlined,
+  SyncLinkStatus.offline => Icons.cloud_off_outlined,
+  SyncLinkStatus.unreachable => Icons.cloud_off_outlined,
+  SyncLinkStatus.pending => Icons.cloud_upload_outlined,
+  SyncLinkStatus.online => Icons.cloud_done_outlined,
+};
+
+/// Connection / sync control beside the filter control; tap starts a sync.
 class SyncStatusButton extends StatelessWidget {
   const SyncStatusButton({
     super.key,
@@ -55,58 +61,13 @@ class SyncStatusButton extends StatelessWidget {
     return IconButton(
       tooltip: syncStatusTooltip(status),
       onPressed: status == SyncLinkStatus.syncing ? null : onPressed,
-      icon: SizedBox(
-        width: 28,
-        height: 28,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            ColorFiltered(
-              colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
-              child: Image.asset(
-                'assets/icon/app_icon_foreground.png',
-                width: 24,
-                height: 24,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) =>
-                    Icon(Icons.menu_book_outlined, size: 24, color: tint),
-              ),
-            ),
-            if (status == SyncLinkStatus.syncing)
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: SizedBox(
-                  width: 10,
-                  height: 10,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    color: ink,
-                  ),
-                ),
-              )
-            else if (status == SyncLinkStatus.offline ||
-                status == SyncLinkStatus.unreachable)
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: Icon(Icons.close, size: 11, color: ink),
-              )
-            else if (status == SyncLinkStatus.pending)
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: Icon(Icons.north_east, size: 11, color: ink),
-              )
-            else
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: Icon(Icons.check, size: 11, color: ink),
-              ),
-          ],
-        ),
-      ),
+      icon: status == SyncLinkStatus.syncing
+          ? SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2, color: tint),
+            )
+          : Icon(syncStatusIcon(status), size: 24, color: tint),
     );
   }
 }
