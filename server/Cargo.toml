@@ -35,6 +35,9 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 base64 = "0.22"
 # LAN discovery for SHELFos / clients (mDNS `_shelf._tcp`).
 mdns-sd = "0.13"
+# M14 Rust MMS CTC STEM emit (ONNX Runtime; production Combine still ghost-story until slice 4).
+# rustls matches Shelf's TLS stack; avoid native-tls/OpenSSL in the image build.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -20,6 +20,7 @@ mod job;
 mod mapping;
 mod markup;
 mod match_score;
+mod mms_emit;
 mod pipeline;
 mod ranges;
 mod readaloud;
@@ -52,6 +53,12 @@ pub use job::{
     align_job_tick, create_work, get_work, list_works, start_align_job, AlignJobStatus, AlignStage,
     BookWork,
 };
+pub use mms_emit::{
+    default_mms_model_paths, emit_mms_stem_bytes, emit_mms_stem_file, load_mms_vocab,
+    normalize_waveform, read_audio_f32_mono_16k, MmsModelPaths, LAMP_EMIT_MAX_ABS,
+    MMS_CHUNK_SECONDS, MMS_END_OFFSET_SECONDS, MMS_MIN_SAMPLES, MMS_SAMPLES_PER_FRAME,
+    MMS_SAMPLE_RATE, MMS_SECONDS_PER_FRAME, MMS_START_OFFSET_SECONDS,
+};
 pub use pipeline::{
     map_transcription_timeline, run_align, AlignGranularity, AlignPipeline, AlignProgress,
     AlignRequest, MappedTimelineEntry, TimelineEntry,
@@ -59,7 +66,8 @@ pub use pipeline::{
 pub use ranges::{enforce_monotonic_audio_ranges, AudioRange, RangeState, SentenceRange};
 pub use search::find_boundaries;
 pub use stem::{
-    decode_stem_bytes, decode_stem_file, decode_stem_frame_range, stem_blocks, StemBlocks,
+    decode_stem_bytes, decode_stem_file, decode_stem_frame_range, emissions_max_abs_diff,
+    encode_dense_stem_v3, f32_to_f16_bits, stem_blocks, stem_header_matches_mms_golden, StemBlocks,
     StemEncoding, StemHeader, BLOCK_FRAMES,
 };
 pub use transcribe::{TimedWord, Transcriber, Transcript};

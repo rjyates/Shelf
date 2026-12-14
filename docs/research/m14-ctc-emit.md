@@ -1,6 +1,6 @@
 # M14 — Native Rust CTC emit (replace in-image ghost-story)
 
-**Status:** **partial** — ghost-story-backed STEM harness first; Rust emit not started.  
+**Status:** **partial** — Slice 3 Rust MMS CTC STEM emit lands (ORT; Lamp golden within f16 tol); production Combine still ghost-story until slice 4.  
 **Roadmap:** milestone **14** in [`docs/parity.md`](../parity.md).  
 **Align ledger:** [`storyteller-align-parity.md`](storyteller-align-parity.md) (emit runtime done via ghost-story; this milestone replaces that runtime).
 
@@ -38,7 +38,7 @@ Shelf already: HTTP client (`ctc_emit.rs`), STEM decode (`stem.rs`), forced-alig
 | --- | --- | --- |
 | 1 | **Ghost-story STEM harness** | **Done** — golden `Lamp_and_Rain.stem` + emit JSON; Rust decode locks header/vocab/frames; `scripts/capture_ctc_stem_fixture.py` |
 | 2 | **Protocol / feature parity checklist** | **Done** — checklist below inventoried against ghost-story 0.3.4 (unchecked items = still owed by Rust emit) |
-| 3 | **Rust CTC emit (MMS)** | In-process or loopback emitter writes STEM that passes golden compare helper |
+| 3 | **Rust CTC emit (MMS)** | **Done** — `mms_emit.rs` + `encode_dense_stem_v3`; Lamp golden max-abs ≤ 0.04 (ORT vs transformers.js) |
 | 4 | **Wire + drop Node** | Image/entrypoint uses Rust emit; ghost-story npm optional/removed; Four Lamps gate still green |
 
 ## Parity checklist (must not lose)
@@ -53,7 +53,7 @@ Checked = locked by harness or existing Shelf code. Unchecked = still owed by Ru
 - [x] Vocab map token→index; blank index; classes == vocab size — golden + `stem_header_matches_mms_golden`
 
 ### Emit behavior
-- [ ] Default model family `mms` (fp32 on CPU) — Rust must reproduce
+- [x] Default model family `mms` (fp32 on CPU) — `mms_emit` + Lamp golden
 - [ ] Optional `language` / `dtype` / audio `range` on job body (client already sends)
 - [ ] Multi-file book emit: same vocab/blank/spf across files (`emit_book`)
 - [ ] STEM cache reuse by `{audio}.stem` / sole `*.stem` in work dir
@@ -78,6 +78,6 @@ Checked = locked by harness or existing Shelf code. Unchecked = still owed by Ru
 
 ## Acceptance (milestone-level)
 - [x] Harness goldens + capture script in-tree; CI runs decode locks without GPU
-- [ ] Rust emit matches golden STEM contract for Lamp_and_Rain
+- [x] Rust emit matches golden STEM contract for Lamp_and_Rain (header + frames; f16 tol)
 - [ ] Production image can run Combine without Node ghost-story serve
 - [ ] Four Lamps gate green; parity.md marks M14 usable

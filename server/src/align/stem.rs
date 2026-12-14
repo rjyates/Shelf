@@ -1,4 +1,4 @@
-//! STEM emissions file decode (ghost-story / Storyteller emit format).
+//! STEM emissions file decode/encode (ghost-story / Storyteller emit format).
 //!
 //! Ports `@storyteller-platform/ghost-story` encoding: magic `STEM`, versions
 //! 1/2/3, dense float16 rows and sparse top-K.
@@ -371,6 +371,106 @@ pub fn decode_stem_frame_range(
 /// Storyteller `EmissionsReader` / `emit/fs.ts` `BLOCK_FRAMES`.
 pub const BLOCK_FRAMES: usize = 1000;
 
+/// IEEE f32 → binary16 bits (matches ghost-story `Float16Array` store).
+pub fn f32_to_f16_bits(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = (bits >> 16) & 0x8000;
+    let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mut frac = bits & 0x7fffff;
+    if exp <= 0 {
+        if exp < -10 {
+            return sign as u16;
+        }
+        frac |= 0x800000;
+        let shift = (1 - exp) as u32;
+        let half = (frac >> (shift + 13)) as u16;
+        return (sign as u16) | half;
+    }
+    if exp >= 31 {
+        return (sign as u16) | 0x7c00;
+    }
+    let half_frac = (frac >> 13) as u16;
+    (sign as u16) | ((exp as u16) << 10) | half_frac
+}
+
+/// Encode a dense STEM v3 buffer (MMS / vocab ≤ 128 path).
+///
+/// `vocab` is token→index; entries are written sorted by index. `values` is
+/// row-major `[frames * classes]` log-softmax scores (f32; stored as f16).
+pub fn encode_dense_stem_v3(
+    vocab: &HashMap<String, i32>,
+    blank_index: i32,
+    values: &[f32],
+    frames: usize,
+    classes: usize,
+    timings: &EmissionTimings,
+) -> Result<Vec<u8>, String> {
+    if classes != vocab.len() {
+        return Err(format!(
+            "Failed to encode emissions; vectors had length {classes}; expected {} from vocab size",
+            vocab.len()
+        ));
+    }
+    if values.len() < frames * classes {
+        return Err(format!(
+            "Failed to encode emissions; buffer holds {} values; expected at least {} for {frames} frames",
+            values.len(),
+            frames * classes
+        ));
+    }
+    if blank_index < 0 || blank_index as usize >= classes {
+        return Err(format!(
+            "Failed to encode emissions; blank_index {blank_index} out of range for {classes} classes"
+        ));
+    }
+
+    let mut vocab_entries: Vec<(&str, i32)> = vocab
+        .iter()
+        .map(|(tok, &idx)| (tok.as_str(), idx))
+        .collect();
+    vocab_entries.sort_by_key(|(_, idx)| *idx);
+
+    let mut vocab_blob = Vec::new();
+    for (tok, idx) in &vocab_entries {
+        let tb = tok.as_bytes();
+        if tb.len() > u16::MAX as usize {
+            return Err("Failed to encode emissions; token exceeds 65535 bytes".to_string());
+        }
+        vocab_blob.extend_from_slice(&(*idx as u32).to_le_bytes());
+        vocab_blob.extend_from_slice(&(tb.len() as u16).to_le_bytes());
+        vocab_blob.extend_from_slice(tb);
+    }
+    while vocab_blob.len() % 4 != 0 {
+        vocab_blob.push(0);
+    }
+    let frames_offset = OFFSET_VOCAB + vocab_blob.len();
+
+    let mut out = Vec::with_capacity(frames_offset + frames * classes * 2);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&3u16.to_le_bytes());
+    out.extend_from_slice(&ENCODING_DENSE.to_le_bytes());
+    out.extend_from_slice(&(classes as u32).to_le_bytes());
+    out.extend_from_slice(&(frames as u32).to_le_bytes());
+    out.extend_from_slice(&(blank_index as u32).to_le_bytes());
+    out.extend_from_slice(&timings.seconds_per_chunk.to_le_bytes());
+    out.extend_from_slice(&(timings.frames_per_chunk as u32).to_le_bytes());
+    out.extend_from_slice(&timings.seconds_per_frame.to_le_bytes());
+    out.extend_from_slice(&(frames_offset as u32).to_le_bytes());
+    out.extend_from_slice(&(timings.start_offset_seconds as f32).to_le_bytes());
+    out.extend_from_slice(&(timings.end_offset_seconds as f32).to_le_bytes());
+    out.extend_from_slice(&TOKENIZER_NONE.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // topK
+    out.extend_from_slice(&0u32.to_le_bytes()); // unkId
+    debug_assert_eq!(out.len(), OFFSET_VOCAB);
+    out.extend_from_slice(&vocab_blob);
+    debug_assert_eq!(out.len(), frames_offset);
+
+    for &v in &values[..frames * classes] {
+        out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
+    }
+    Ok(out)
+}
+
 /// Max |a−b| over aligned dense/sparse-decoded emission values.
 /// Returns `None` when frame/class counts differ.
 pub fn emissions_max_abs_diff(a: &Emissions, b: &Emissions) -> Option<f32> {
@@ -464,28 +564,6 @@ impl Iterator for StemBlocks<'_> {
 mod tests {
     use super::*;
 
-    /// Round-trip helper: f32 → IEEE binary16 bits (for synthetic STEM fixtures).
-    fn f32_to_f16_bits(v: f32) -> u16 {
-        let bits = v.to_bits();
-        let sign = (bits >> 16) & 0x8000;
-        let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
-        let mut frac = bits & 0x7fffff;
-        if exp <= 0 {
-            if exp < -10 {
-                return sign as u16;
-            }
-            frac |= 0x800000;
-            let shift = (1 - exp) as u32;
-            let half = (frac >> (shift + 13)) as u16;
-            return (sign as u16) | half;
-        }
-        if exp >= 31 {
-            return (sign as u16) | 0x7c00;
-        }
-        let half_frac = (frac >> 13) as u16;
-        (sign as u16) | ((exp as u16) << 10) | half_frac
-    }
-
     fn write_u16(buf: &mut Vec<u8>, v: u16) {
         buf.extend_from_slice(&v.to_le_bytes());
     }
@@ -542,6 +620,29 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn encode_dense_stem_v3_round_trips_decode() {
+        let mut vocab = HashMap::new();
+        vocab.insert("<blank>".into(), 0);
+        vocab.insert("a".into(), 1);
+        vocab.insert("b".into(), 2);
+        let values = vec![0.1f32, 0.9, 0.0, 0.9, 0.05, 0.0, 0.0, 0.1, 0.8];
+        let timings = EmissionTimings {
+            seconds_per_chunk: 1.0,
+            seconds_per_frame: 0.02,
+            frames_per_chunk: 3,
+            start_offset_seconds: -0.04,
+            end_offset_seconds: 0.04,
+        };
+        let bytes = encode_dense_stem_v3(&vocab, 0, &values, 3, 3, &timings).expect("encode");
+        let (header, emissions) = decode_stem_bytes(&bytes).expect("decode");
+        stem_header_matches_mms_golden(&header).expect("mms");
+        assert_eq!(header.num_frames, 3);
+        assert_eq!(emissions.values.len(), 9);
+        assert!((emissions.values[1] - 0.9).abs() < 0.01);
+        assert!((header.timings.start_offset_seconds + 0.04).abs() < 1e-5);
     }
 
     #[test]
