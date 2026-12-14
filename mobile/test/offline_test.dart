@@ -125,6 +125,68 @@ void main() {
     expect(sent.last, contains('books/1/location'));
   });
 
+  test('outbox coalesces later location writes for the same book', () async {
+    final outbox = SyncOutbox(temp);
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/7/location',
+      body: {'position': 'epubcfi(/6/2)', 'percentage': 0.1},
+    );
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/7/location',
+      body: {'position': 'epubcfi(/6/4)', 'percentage': 0.3},
+    );
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/8/sessions',
+      body: {'durationSeconds': 12},
+    );
+    expect(await outbox.length, 2);
+    final pending = await outbox.pending();
+    expect(pending.first['path'], 'books/7/location');
+    expect((pending.first['body'] as Map)['percentage'], 0.3);
+    expect(pending.last['path'], 'books/8/sessions');
+  });
+
+  test('outbox drops permanent 4xx and continues later items', () async {
+    final outbox = SyncOutbox(temp);
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/1/sessions',
+      body: {'bad': true},
+    );
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/1/location',
+      body: {'position': 'epubcfi(/6/2)', 'percentage': 0.03},
+    );
+    final sent = <String>[];
+    final flushed = await outbox.flush((method, path, body) async {
+      sent.add(path);
+      if (path.endsWith('/sessions')) {
+        throw ShelfException('Invalid session.', statusCode: 400);
+      }
+    });
+    expect(flushed, 1);
+    expect(sent, ['books/1/sessions', 'books/1/location']);
+    expect(await outbox.length, 0);
+  });
+
+  test('outbox keeps 401 items for retry', () async {
+    final outbox = SyncOutbox(temp);
+    await outbox.enqueue(
+      method: 'POST',
+      path: 'books/1/location',
+      body: {'position': 'epubcfi(/6/2)', 'percentage': 0.03},
+    );
+    final flushed = await outbox.flush((method, path, body) async {
+      throw ShelfException('Unauthorized', statusCode: 401);
+    });
+    expect(flushed, 0);
+    expect(await outbox.length, 1);
+  });
+
   test('ShelfHost outbox messages normalize API paths', () {
     final item = parseShelfHostOutbox(
       jsonEncode({

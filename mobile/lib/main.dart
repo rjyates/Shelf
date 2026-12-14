@@ -737,7 +737,8 @@ enum _LibraryLayout { grid, list }
 
 enum _StatusChip { all, open, neverStarted, finished, downloaded }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class _LibraryScreenState extends State<LibraryScreen>
+    with WidgetsBindingObserver {
   List<Book> _books = [];
   List<Work> _works = [];
   List<AuthorInfo> _authors = [];
@@ -769,10 +770,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
     _connectivity = Connectivity().onConnectivityChanged.listen((results) {
-      if (connectivityLooksOnline(results)) _flushOutbox();
+      // Wi-Fi up again is the common Consus/LAN case; flush even if the user
+      // never left the library screen.
+      if (connectivityLooksOnline(results)) {
+        unawaited(_flushOutbox().then((_) {
+          if (mounted) unawaited(_refresh());
+        }));
+      }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_flushOutbox().then((_) {
+        if (mounted) unawaited(_refresh());
+      }));
+    }
   }
 
   Future<void> _changeProfile(DisplayProfile profile) async {
@@ -790,6 +807,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectivity?.cancel();
     _searchDebounce?.cancel();
     _openingProgress.dispose();
@@ -918,9 +936,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final works = cached.works;
     final outbox = widget.outbox;
     if (outbox != null) {
+      // Overlay only — keep durable cache as last server snapshot so a later
+      // successful flush cannot leave stale baked progress after the queue drains.
       books = applyOutboxToBooks(books, await outbox.pending());
-      // Persist merged progress so the next cold start resumes correctly.
-      await CatalogueCache(root).save(books: books, works: works);
     }
     books = _filterBooksLocally(books);
     final saved = await _cachedEpubs(books);
@@ -947,7 +965,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     try {
       await _flushOutbox();
-      final books = await widget.api.books(_activeQuery);
+      var books = await widget.api.books(_activeQuery);
       // Works fold audio/readaloud; soft-fail so older servers still list books.
       var works = <Work>[];
       try {
@@ -961,15 +979,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         collections = await widget.api.collections();
       } catch (_) {}
+      // Keep unflushed location/progress visible even when the GET succeeded
+      // (flush may have stopped on a transient error after books loaded).
+      final serverBooks = books;
+      final outbox = widget.outbox;
+      if (outbox != null) {
+        books = applyOutboxToBooks(books, await outbox.pending());
+      }
       final saved = await _cachedEpubs(books);
       final root = _offlineRoot;
       // Only snapshot the unfiltered shelf — filtered GETs are not a full library.
+      // Persist server rows (not outbox overlays); pending queue re-applies on load.
       if (root != null && _activeQuery == null) {
-        await CatalogueCache(root).save(books: books, works: works);
+        await CatalogueCache(root).save(books: serverBooks, works: works);
         // Cache covers under the offline root so the grid survives long offline.
         unawaited(
           CoverCache(root).prefetchMissing(widget.api, [
-            for (final book in books)
+            for (final book in serverBooks)
               if (book.hasCover) book.id,
           ]),
         );

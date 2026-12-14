@@ -252,6 +252,18 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       return;
     }
     setState(() => _online = true);
+    // Connectivity alone is not server reachability, but this is the moment we
+    // must retry — library flush only runs if the user leaves the reader.
+    final outbox = widget.outbox;
+    if (outbox != null) {
+      try {
+        await outbox.flush((method, path, body) async {
+          await widget.api.request(path, method: method, body: body);
+        });
+      } catch (_) {
+        // Keep remaining queue; next refresh/connectivity event retries.
+      }
+    }
     if (!widget.book.isEpub) return;
     await Future.wait([_refreshTtsGate(), _refreshMediaOverlayGate()]);
   }
