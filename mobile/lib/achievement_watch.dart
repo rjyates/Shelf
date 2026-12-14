@@ -9,7 +9,7 @@ import 'api.dart';
 
 /// Remembers previously earned achievement keys so we only toast new unlocks.
 class AchievementWatch {
-  AchievementWatch(this.api, {Directory? root}) : _root = root;
+  AchievementWatch(this.api, {this._root});
 
   final ShelfApi api;
   Directory? _root;

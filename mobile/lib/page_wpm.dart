@@ -2,6 +2,7 @@
 ///
 /// A page contributes when dwell is between [minDwell] and [maxDwell] and it
 /// has at least one word — skips flips and idle timeouts.
+library;
 
 int countWords(String text) {
   final trimmed = text.trim();
