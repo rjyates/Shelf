@@ -41,9 +41,19 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
+
+/// How many idle SQLite handles to keep warm (opens are costly on NFS/SMB).
+const SQLITE_POOL_LOCAL: usize = 8;
+const SQLITE_POOL_NETWORK: usize = 4;
+
+/// Set from `app()` so every open (API pool + align workers) agrees.
+static SQLITE_NETWORK_MODE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 struct AppState {
@@ -51,6 +61,41 @@ struct AppState {
     /// Parent of `shelf.db`; large book blobs spill under `{data_dir}/files/`.
     data_dir: PathBuf,
     login_attempts: Arc<Mutex<VecDeque<Instant>>>,
+    /// Reused connections — open-per-request on a network share is the slow path.
+    db_pool: Arc<DbPool>,
+}
+
+struct DbPool {
+    path: PathBuf,
+    idle: Mutex<Vec<Connection>>,
+    max_idle: usize,
+}
+
+impl DbPool {
+    fn new(path: PathBuf, max_idle: usize) -> Self {
+        Self {
+            path,
+            idle: Mutex::new(Vec::new()),
+            max_idle,
+        }
+    }
+
+    fn take(&self) -> rusqlite::Result<Connection> {
+        if let Ok(mut idle) = self.idle.lock() {
+            if let Some(db) = idle.pop() {
+                return Ok(db);
+            }
+        }
+        open_configured(&self.path)
+    }
+
+    fn put(&self, db: Connection) {
+        if let Ok(mut idle) = self.idle.lock() {
+            if idle.len() < self.max_idle {
+                idle.push(db);
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -104,17 +149,13 @@ impl AppState {
         &self,
         action: impl FnOnce(&mut Connection) -> ApiResult<T> + Send + 'static,
     ) -> ApiResult<T> {
-        let path = self.database.clone();
+        let pool = self.db_pool.clone();
         tokio::task::spawn_blocking(move || {
-            // Post-recreate: large DBs can briefly busy/lock while WAL sidecars appear
-            // or resume_pending workers open writers — retry open, then run the action.
+            // Post-recreate / network share: opens can briefly busy — retry take().
             let mut attempt = 0u32;
             let mut db = loop {
                 attempt += 1;
-                match Connection::open(&path).and_then(|db| {
-                    configure_connection(&db)?;
-                    Ok(db)
-                }) {
+                match pool.take() {
                     Ok(db) => break db,
                     Err(err) if attempt < 8 && sqlite_transient(&err) => {
                         std::thread::sleep(Duration::from_millis(25 * u64::from(attempt)));
@@ -122,7 +163,9 @@ impl AppState {
                     Err(err) => return Err(err.into()),
                 }
             };
-            action(&mut db)
+            let result = action(&mut db);
+            pool.put(db);
+            result
         })
         .await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Request failed."))?
@@ -139,12 +182,84 @@ fn sqlite_transient(err: &rusqlite::Error) -> bool {
     }
 }
 
-fn configure_connection(db: &Connection) -> rusqlite::Result<()> {
+fn sqlite_network_env_override() -> Option<bool> {
+    match std::env::var("SHELF_SQLITE_NETWORK") {
+        Ok(v) => {
+            let v = v.trim();
+            if v.is_empty() {
+                None
+            } else if matches!(v, "0" | "false" | "no" | "off") {
+                Some(false)
+            } else {
+                Some(true)
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// True when `path` lives on NFS/SMB/FUSE-style mounts (Linux `/proc/mounts`).
+fn path_looks_network_mounted(path: &std::path::Path) -> bool {
+    let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
+        return false;
+    };
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let abs_s = abs.to_string_lossy();
+    let mut best_len = 0usize;
+    let mut best_fs = String::new();
+    for line in mounts.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(_dev) = parts.next() else { continue };
+        let Some(mnt) = parts.next() else { continue };
+        let Some(fstype) = parts.next() else { continue };
+        // /proc/mounts writes spaces as the four chars \040.
+        let mnt = mnt.replace(r"\040", " ");
+        if (abs_s == mnt || abs_s.starts_with(&(mnt.clone() + "/"))) && mnt.len() >= best_len {
+            best_len = mnt.len();
+            best_fs = fstype.to_string();
+        }
+    }
+    matches!(
+        best_fs.as_str(),
+        "nfs" | "nfs4" | "cifs" | "smb3" | "smb" | "smbfs" | "fuse" | "fuseblk"
+    ) || best_fs.starts_with("fuse.")
+}
+
+fn init_sqlite_network_mode(database: &std::path::Path) -> bool {
+    let network =
+        sqlite_network_env_override().unwrap_or_else(|| path_looks_network_mounted(database));
+    SQLITE_NETWORK_MODE.store(network, Ordering::Relaxed);
+    network
+}
+
+fn sqlite_network_mode() -> bool {
+    SQLITE_NETWORK_MODE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn open_configured(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    let db = Connection::open(path)?;
+    configure_connection(&db)?;
+    Ok(db)
+}
+
+pub(crate) fn configure_connection(db: &Connection) -> rusqlite::Result<()> {
     // Large read-along imports can hold the write lock while hashing/spilling to disk.
     db.busy_timeout(std::time::Duration::from_secs(60))?;
-    // Re-assert WAL on every open so a wiped -wal/-shm after recreate does not leave
-    // the first writer on DELETE journal under concurrent request opens.
-    db.pragma_update(None, "journal_mode", "WAL")?;
+    let network = sqlite_network_mode();
+    if network {
+        // WAL + mmap over NFS/SMB is the usual "awfully slow / lock storm" path.
+        // DELETE journal keeps the rollback file next to the DB without -shm.
+        db.pragma_update(None, "journal_mode", "DELETE")?;
+        db.pragma_update(None, "mmap_size", 0)?;
+        // ~128 MiB page cache (negative cache_size is KiB).
+        db.pragma_update(None, "cache_size", -131072)?;
+    } else {
+        // Re-assert WAL on every open so a wiped -wal/-shm after recreate does not leave
+        // the first writer on DELETE journal under concurrent request opens.
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "cache_size", -65536)?;
+    }
+    db.pragma_update(None, "temp_store", "MEMORY")?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     Ok(())
@@ -450,9 +565,8 @@ fn migrate_epub_files_formats(db: &Connection) -> rusqlite::Result<()> {
 }
 
 pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
-    let db = Connection::open(&database)?;
-    db.pragma_update(None, "journal_mode", "WAL")?;
-    configure_connection(&db)?;
+    let network = init_sqlite_network_mode(&database);
+    let db = open_configured(&database)?;
     db.execute_batch(include_str!("../schema.sql"))?;
     // Existing libraries created before PDF / reading-status support lack these columns.
     let _ =
@@ -516,11 +630,17 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
     let _ = opds::migrate(&db);
     // Prove a writer can take the lock before we accept traffic (large DBs after recreate).
     db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+    let pool_size = if network {
+        SQLITE_POOL_NETWORK
+    } else {
+        SQLITE_POOL_LOCAL
+    };
     let state = AppState {
         data_dir: database
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."))
             .to_path_buf(),
+        db_pool: Arc::new(DbPool::new(database.clone(), pool_size)),
         database,
         login_attempts: Arc::new(Mutex::new(VecDeque::new())),
     };
@@ -928,17 +1048,17 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
 }
 
 async fn health(State(state): State<AppState>) -> Response {
-    let path = state.database.clone();
+    let pool = state.db_pool.clone();
     let version = option_env!("SHELF_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
     let ready = tokio::task::spawn_blocking(move || {
-        let Ok(db) = Connection::open(path) else {
+        let Ok(db) = pool.take() else {
             return false;
         };
         // Keep the probe under the image HEALTHCHECK timeout (10s).
-        if db.busy_timeout(Duration::from_secs(2)).is_err() {
-            return false;
-        }
-        db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+        let ok = db.busy_timeout(Duration::from_secs(2)).is_ok()
+            && db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok();
+        pool.put(db);
+        ok
     })
     .await
     .unwrap_or(false);
@@ -1943,11 +2063,52 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_network_env_override_parses_common_flags() {
+        assert_eq!(
+            {
+                std::env::set_var("SHELF_SQLITE_NETWORK", "1");
+                let v = sqlite_network_env_override();
+                std::env::remove_var("SHELF_SQLITE_NETWORK");
+                v
+            },
+            Some(true)
+        );
+        assert_eq!(
+            {
+                std::env::set_var("SHELF_SQLITE_NETWORK", "off");
+                let v = sqlite_network_env_override();
+                std::env::remove_var("SHELF_SQLITE_NETWORK");
+                v
+            },
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn network_sqlite_uses_delete_journal_not_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("net.db");
+        let previous = SQLITE_NETWORK_MODE.swap(true, Ordering::Relaxed);
+        let db = open_configured(&path);
+        SQLITE_NETWORK_MODE.store(previous, Ordering::Relaxed);
+        let db = db.unwrap();
+        let mode: String = db
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_lowercase(), "delete");
+        let mmap: i64 = db
+            .pragma_query_value(None, "mmap_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mmap, 0);
+    }
+
+    #[test]
     fn sign_in_limit_rejects_bursts_and_expires_old_attempts() {
         let state = AppState {
             database: PathBuf::new(),
             data_dir: PathBuf::new(),
             login_attempts: Arc::new(Mutex::new(VecDeque::new())),
+            db_pool: Arc::new(DbPool::new(PathBuf::new(), 1)),
         };
         for _ in 0..20 {
             assert!(state.limit_login().is_ok());

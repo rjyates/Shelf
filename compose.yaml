@@ -13,6 +13,7 @@ services:
     # environment:
     #   SHELF_ADVERTISE_URL: http://192.168.1.10:8080
     #   # SHELF_MDNS: "0"   # disable advertise
+    #   # SHELF_SQLITE_NETWORK: "1"  # force network-share SQLite (DELETE journal + pool)
     # Optional AAX→M4B: clone https://github.com/inAudible-NG/tables to ./aax-tables
     # environment:
     #   SHELF_AAX_TABLES: /aax-tables
