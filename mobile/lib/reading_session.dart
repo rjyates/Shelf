@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import 'page_wpm.dart';
+
 /// Book Orbit–shaped reading session timer (capture only).
 ///
 /// Rules mirrored from `useReadingSession.ts`:
@@ -18,7 +20,9 @@ class ReadingSessionTracker with WidgetsBindingObserver {
     required this.onSessionEnd,
     DateTime Function()? now,
     this.idleDuration = idleTimeout,
-  }) : _now = now ?? DateTime.now;
+    PageWpmAccumulator? wpm,
+  }) : _now = now ?? DateTime.now,
+       _wpm = wpm ?? PageWpmAccumulator(now: now ?? DateTime.now);
 
   final int bookId;
   String sessionType; // read | tts | listen
@@ -39,6 +43,14 @@ class ReadingSessionTracker with WidgetsBindingObserver {
   var _observing = false;
   final DateTime Function() _now;
   final Duration idleDuration;
+  final PageWpmAccumulator _wpm;
+
+  /// Record words visible on the page the reader just opened (or reopened).
+  void notePageWords(int wordsOnPage) {
+    if (_ended || _startedAt == null) return;
+    if (sessionType != 'read') return;
+    _wpm.beginPage(wordsOnPage);
+  }
 
   void attach() {
     if (_observing) return;
@@ -83,15 +95,19 @@ class ReadingSessionTracker with WidgetsBindingObserver {
       _activeMs += _now().difference(_activeStart!).inMilliseconds;
       _activeStart = null;
     }
+    _wpm.endOpenPage();
     if (_activeMs < minSession.inMilliseconds) {
       _startedAt = null;
       _activeMs = 0;
+      _wpm.reset();
       return;
     }
     final endedAt = _now().toUtc();
     final start = _startedAt!.toUtc();
     final endProgress = getProgressPercent().clamp(0.0, 100.0);
     final startProgress = (_startProgress ?? endProgress).clamp(0.0, 100.0);
+    final wordsDelta = _wpm.wordsRead > 0 ? _wpm.wordsRead : null;
+    final wordsPerMinute = _wpm.sessionWpm;
     final payload = ReadingSessionPayload(
       sessionId: _sessionId,
       bookId: bookId,
@@ -104,9 +120,12 @@ class ReadingSessionTracker with WidgetsBindingObserver {
       sessionType: sessionType,
       source: source,
       timezoneOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes * -1,
+      wordsDelta: wordsDelta,
+      wordsPerMinute: wordsPerMinute,
     );
     _startedAt = null;
     _activeMs = 0;
+    _wpm.reset();
     await onSessionEnd(payload);
   }
 
@@ -125,6 +144,7 @@ class ReadingSessionTracker with WidgetsBindingObserver {
     _activeMs = 0;
     _ended = false;
     _startProgress = getProgressPercent().clamp(0.0, 100.0);
+    _wpm.reset();
     _resetIdleTimer();
   }
 
@@ -178,6 +198,8 @@ class ReadingSessionPayload {
     required this.sessionType,
     required this.source,
     required this.timezoneOffsetMinutes,
+    this.wordsDelta,
+    this.wordsPerMinute,
   });
 
   final String sessionId;
@@ -191,6 +213,8 @@ class ReadingSessionPayload {
   final String sessionType;
   final String source;
   final int timezoneOffsetMinutes;
+  final int? wordsDelta;
+  final int? wordsPerMinute;
 
   Map<String, dynamic> toJson() => {
     'sessionId': sessionId,
@@ -203,5 +227,7 @@ class ReadingSessionPayload {
     'sessionType': sessionType,
     'source': source,
     'timezoneOffsetMinutes': timezoneOffsetMinutes,
+    if (wordsDelta != null) 'wordsDelta': wordsDelta,
+    if (wordsPerMinute != null) 'wordsPerMinute': wordsPerMinute,
   };
 }

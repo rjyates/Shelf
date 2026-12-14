@@ -84,6 +84,33 @@ void main() {
     tracker.detach();
   });
 
+  test('notePageWords lands on payload as wordsDelta and WPM', () async {
+    ReadingSessionPayload? payload;
+    final clock = _Clock(DateTime.utc(2026, 1, 1, 12));
+    final tracker = ReadingSessionTracker(
+      bookId: 7,
+      sessionType: 'read',
+      source: 'android',
+      getProgressPercent: () => 10.0,
+      onSessionEnd: (p) async {
+        payload = p;
+      },
+      now: clock.now,
+      idleDuration: const Duration(hours: 1),
+    );
+    tracker.onActivity();
+    tracker.notePageWords(120);
+    clock.advance(const Duration(seconds: 60));
+    tracker.notePageWords(60);
+    clock.advance(const Duration(seconds: 60));
+    await tracker.endSession();
+    expect(payload, isNotNull);
+    expect(payload!.wordsDelta, 180);
+    expect(payload!.wordsPerMinute, 90);
+    expect(payload!.toJson()['wordsDelta'], 180);
+    tracker.detach();
+  });
+
   test('setSessionType ends prior session and tags the next', () async {
     final payloads = <ReadingSessionPayload>[];
     final clock = _Clock(DateTime.utc(2026, 1, 1, 12));

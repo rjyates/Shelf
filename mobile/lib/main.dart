@@ -16,9 +16,11 @@ import 'connectivity.dart';
 import 'display_profile.dart';
 import 'eink_reader.dart';
 import 'epub_store.dart';
+import 'insights_screen.dart';
 import 'settings_screen.dart';
 import 'session_store.dart';
 import 'sync_outbox.dart';
+import 'sync_status.dart';
 
 void main() => runApp(const ShelfApp());
 
@@ -737,13 +739,17 @@ enum _LibraryLayout { grid, list }
 
 enum _StatusChip { all, open, neverStarted, finished, downloaded }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class _LibraryScreenState extends State<LibraryScreen>
+    with WidgetsBindingObserver {
   List<Book> _books = [];
   List<Work> _works = [];
   List<AuthorInfo> _authors = [];
   List<CollectionInfo> _collections = [];
   bool _loading = true;
   bool _offline = false;
+  bool _linkOnline = true;
+  bool _syncing = false;
+  var _pendingOutbox = 0;
   String? _error;
   late DisplayProfile _profile = widget.profile;
   final Set<int> _savedOffline = {};
@@ -769,10 +775,53 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
     _connectivity = Connectivity().onConnectivityChanged.listen((results) {
-      if (connectivityLooksOnline(results)) _flushOutbox();
+      final online = canReachShelfServer(results, widget.api.base);
+      if (mounted) setState(() => _linkOnline = online);
+      // Wi-Fi up again is the common Consus/LAN case; flush even if the user
+      // never left the library screen.
+      if (online) {
+        unawaited(_runSync());
+      }
     });
+    unawaited(_probeLinkOnline());
+  }
+
+  Future<void> _probeLinkOnline() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      if (!mounted) return;
+      setState(
+        () => _linkOnline = canReachShelfServer(results, widget.api.base),
+      );
+    } catch (_) {}
+  }
+
+  SyncLinkStatus get _syncStatus {
+    if (_syncing) return SyncLinkStatus.syncing;
+    if (!_linkOnline) return SyncLinkStatus.offline;
+    if (_offline) return SyncLinkStatus.unreachable;
+    if (_pendingOutbox > 0) return SyncLinkStatus.pending;
+    return SyncLinkStatus.online;
+  }
+
+  Future<void> _runSync() async {
+    if (_syncing) return;
+    if (mounted) setState(() => _syncing = true);
+    try {
+      await _refresh();
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_runSync());
+    }
   }
 
   Future<void> _changeProfile(DisplayProfile profile) async {
@@ -790,6 +839,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectivity?.cancel();
     _searchDebounce?.cancel();
     _openingProgress.dispose();
@@ -832,6 +882,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (_) {
       // Keep remaining queue; next refresh/connectivity event retries.
     }
+    await _refreshPendingCount();
+  }
+
+  Future<void> _refreshPendingCount() async {
+    final outbox = widget.outbox;
+    if (outbox == null) return;
+    final n = await outbox.length;
+    if (mounted) setState(() => _pendingOutbox = n);
   }
 
   BooksQuery? get _activeQuery {
@@ -918,9 +976,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final works = cached.works;
     final outbox = widget.outbox;
     if (outbox != null) {
+      // Overlay only — keep durable cache as last server snapshot so a later
+      // successful flush cannot leave stale baked progress after the queue drains.
       books = applyOutboxToBooks(books, await outbox.pending());
-      // Persist merged progress so the next cold start resumes correctly.
-      await CatalogueCache(root).save(books: books, works: works);
     }
     books = _filterBooksLocally(books);
     final saved = await _cachedEpubs(books);
@@ -947,7 +1005,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     try {
       await _flushOutbox();
-      final books = await widget.api.books(_activeQuery);
+      var books = await widget.api.books(_activeQuery);
       // Works fold audio/readaloud; soft-fail so older servers still list books.
       var works = <Work>[];
       try {
@@ -961,15 +1019,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         collections = await widget.api.collections();
       } catch (_) {}
+      // Keep unflushed location/progress visible even when the GET succeeded
+      // (flush may have stopped on a transient error after books loaded).
+      final serverBooks = books;
+      final outbox = widget.outbox;
+      if (outbox != null) {
+        books = applyOutboxToBooks(books, await outbox.pending());
+      }
       final saved = await _cachedEpubs(books);
       final root = _offlineRoot;
       // Only snapshot the unfiltered shelf — filtered GETs are not a full library.
+      // Persist server rows (not outbox overlays); pending queue re-applies on load.
       if (root != null && _activeQuery == null) {
-        await CatalogueCache(root).save(books: books, works: works);
+        await CatalogueCache(root).save(books: serverBooks, works: works);
         // Cache covers under the offline root so the grid survives long offline.
         unawaited(
           CoverCache(root).prefetchMissing(widget.api, [
-            for (final book in books)
+            for (final book in serverBooks)
               if (book.hasCover) book.id,
           ]),
         );
@@ -2371,10 +2437,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         automaticallyImplyLeading: false,
         title: const Text('shelf'),
         actions: [
+          SyncStatusButton(status: _syncStatus, onPressed: _runSync),
           IconButton(
             tooltip: 'Apply scope',
             onPressed: _applyScope,
             icon: const Icon(Icons.filter_alt_outlined, size: 26),
+          ),
+          IconButton(
+            tooltip: 'Insights',
+            onPressed: () =>
+                openInsightsScreen(context: context, api: widget.api),
+            icon: const Icon(Icons.insights_outlined, size: 26),
           ),
           IconButton(
             tooltip: 'Settings',
@@ -2395,7 +2468,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       body: RefreshIndicator(
         color: ink,
         backgroundColor: paper,
-        onRefresh: _refresh,
+        onRefresh: _runSync,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [

@@ -118,6 +118,20 @@ class EinkRefresh {
     }
   }
 
+  /// Count words currently visible in the Readium WebView (Android).
+  /// Returns null when the WebView is unavailable or the platform is not Android.
+  Future<int?> countVisibleWords() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('countVisibleWords');
+      if (raw is int) return raw;
+      if (raw is num) return raw.toInt();
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> clearInkLayer() async {
     if (_backend == 'noop') return;
     try {

@@ -17,6 +17,8 @@ import 'ink_stroke.dart';
 import 'listen_mode.dart';
 import 'listen_sync_prefs.dart';
 import 'media_overlay_cache.dart';
+import 'achievement_toast.dart';
+import 'achievement_watch.dart';
 import 'media_overlay_locator.dart';
 import 'media_overlay_player.dart';
 import 'media_overlay_playlist.dart';
@@ -105,6 +107,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   var _listenVolume = 1.0;
   var _syncOffsetMs = 0;
   ReadingSessionTracker? _readingSession;
+  late final AchievementWatch _achievements = AchievementWatch(widget.api);
 
   /// Last SMIL cue when listen stopped — resume here on the same HTML page.
   int? _moResumeIndex;
@@ -168,6 +171,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       onSessionEnd: (payload) async {
         try {
           await widget.api.postReadingSession(widget.book.id, payload.toJson());
+          await _toastNewAchievements();
         } catch (error) {
           if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
             await widget.outbox!.enqueue(
@@ -179,6 +183,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         }
       },
     )..attach();
+    unawaited(_achievements.warm());
     _showControls.addListener(_onChromeChanged);
     _nativeStrokeSub = _einkRefresh.nativeStrokes.listen((stroke) {
       unawaited(_saveInkStroke(stroke, rebuild: false));
@@ -211,7 +216,29 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     if (_screensaverVisible) {
       setState(() => _screensaverVisible = false);
     }
+    _readingSession?.onActivity();
     _armIdleTimer();
+  }
+
+  Future<void> _samplePageWords() async {
+    final session = _readingSession;
+    if (session == null) return;
+    // Brief settle so the new page has painted before counting.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    final words = await _einkRefresh.countVisibleWords();
+    if (words == null) return;
+    session.notePageWords(words);
+  }
+
+  Future<void> _toastNewAchievements() async {
+    try {
+      final fresh = await _achievements.pollNew();
+      if (!mounted || fresh.isEmpty) return;
+      await showAchievementUnlocks(context, fresh);
+    } catch (_) {
+      // Achievements are best-effort while reading.
+    }
   }
 
   void _armIdleTimer() {
@@ -252,6 +279,18 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       return;
     }
     setState(() => _online = true);
+    // Connectivity alone is not server reachability, but this is the moment we
+    // must retry — library flush only runs if the user leaves the reader.
+    final outbox = widget.outbox;
+    if (outbox != null) {
+      try {
+        await outbox.flush((method, path, body) async {
+          await widget.api.request(path, method: method, body: body);
+        });
+      } catch (_) {
+        // Keep remaining queue; next refresh/connectivity event retries.
+      }
+    }
     if (!widget.book.isEpub) return;
     await Future.wait([_refreshTtsGate(), _refreshMediaOverlayGate()]);
   }
@@ -473,6 +512,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         setState(() => _currentLocator = locator);
         unawaited(_persist(locator));
         _noteActivity();
+        unawaited(_samplePageWords());
         // Clear the native ink overlay on page turns (no PixelCopy — unsafe).
         if (_inkMode && _einkRefresh.hostLive) {
           unawaited(_einkRefresh.clearInkLayer());

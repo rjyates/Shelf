@@ -86,6 +86,8 @@ Shelf advertises itself on the local network as mDNS service **`_shelf._tcp`** (
 
 Credentials are never advertised. Publish a non-loopback port (not only `127.0.0.1:8080`) if devices on Wi‑Fi must reach the server. The image healthcheck follows `SHELF_LISTEN` (so host-network `:8090` is not marked Unhealthy while curling `:8080`). After recreate on a large library, wait for `Shelf listening on …` in the logs before signing in — SQLite open/migrate can take a short window.
 
+When `/data` (and `shelf.db`) lives on NFS/SMB/FUSE, Shelf detects the mount from `/proc/mounts` and switches to network-safe SQLite settings: connection reuse, DELETE journal (no WAL/`-shm`), larger page cache, `temp_store=MEMORY`, mmap off. Force that path with `SHELF_SQLITE_NETWORK=1`, or force local WAL behaviour with `SHELF_SQLITE_NETWORK=0` if autodetection is wrong (e.g. bind-mount from a share that looks local inside the container).
+
 The foundation supports one account. Sessions expire after seven days; signing out revokes that account's sessions on all devices. Mobile sessions stay in memory and require sign-in after the app closes. Sign-in attempts are limited to twenty per minute across the server. Multiple users, persisted mobile sessions, and device management are later milestones.
 
 ## Quick start for Android

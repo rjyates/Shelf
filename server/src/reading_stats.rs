@@ -430,6 +430,10 @@ pub(crate) struct SessionBody {
     #[serde(default)]
     pub(crate) chars_delta: Option<i64>,
     #[serde(default)]
+    pub(crate) words_delta: Option<i64>,
+    #[serde(default)]
+    pub(crate) words_per_minute: Option<i64>,
+    #[serde(default)]
     pub(crate) pages_delta: Option<i64>,
     #[serde(default)]
     pub(crate) device_id: Option<String>,
@@ -525,7 +529,7 @@ fn save_session(
                 book_id=?, started_at=?, ended_at=?, duration_seconds=?,
                 progress_start=?, progress_end=?, progress_delta=?,
                 session_type=?, source=?, format=?,
-                chars_delta=?, pages_delta=?, device_id=?, device_name=?,
+                chars_delta=?, words_delta=?, pages_delta=?, device_id=?, device_name=?,
                 timezone_offset_minutes=?
              WHERE id=?",
             params![
@@ -540,6 +544,7 @@ fn save_session(
                 source,
                 format,
                 body.chars_delta,
+                body.words_delta,
                 body.pages_delta,
                 body.device_id,
                 body.device_name,
@@ -552,8 +557,8 @@ fn save_session(
             "INSERT INTO reading_sessions(
                 user_id, book_id, client_session_id, started_at, ended_at, duration_seconds,
                 progress_start, progress_end, progress_delta, session_type, source, format,
-                chars_delta, pages_delta, device_id, device_name, timezone_offset_minutes
-             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                chars_delta, words_delta, pages_delta, device_id, device_name, timezone_offset_minutes
+             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 user,
                 book_id,
@@ -568,6 +573,7 @@ fn save_session(
                 source,
                 format,
                 body.chars_delta,
+                body.words_delta,
                 body.pages_delta,
                 body.device_id,
                 body.device_name,
@@ -585,18 +591,73 @@ fn save_session(
             progress_delta.unwrap_or(0.0),
         )?;
         emit_milestones(db, user, book_id, source, start_pct, end_pct)?;
+        update_typical_wpm(db, user, session_type, body)?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn session_wpm(body: &SessionBody) -> Option<i64> {
+    if let Some(wpm) = body.words_per_minute.filter(|n| *n > 0) {
+        return Some(wpm);
+    }
+    let words = body.words_delta.filter(|n| *n > 0)?;
+    if body.duration_seconds <= 0 {
+        return None;
+    }
+    Some((words * 60) / body.duration_seconds)
+}
+
+fn update_typical_wpm(
+    db: &Connection,
+    user: i64,
+    session_type: &str,
+    body: &SessionBody,
+) -> ApiResult<()> {
+    if session_type != "read" {
+        return Ok(());
+    }
+    let Some(session) = session_wpm(body) else {
+        return Ok(());
+    };
+    // Ignore tiny samples — one skimmed page should not move the overall pace.
+    if body.words_delta.unwrap_or(0) < 40 || body.duration_seconds < 30 {
+        return Ok(());
+    }
+    ensure_defaults(db, user)?;
+    let previous: Option<f64> = db
+        .query_row(
+            "SELECT typical_wpm FROM user_reading_defaults WHERE user_id=?",
+            params![user],
+            |r| r.get::<_, Option<f64>>(0),
+        )
+        .optional()?
+        .flatten();
+    let blended = match previous.filter(|n| *n > 0.0) {
+        Some(prev) => 0.8 * prev + 0.2 * session as f64,
+        None => session as f64,
+    };
+    db.execute(
+        "UPDATE user_reading_defaults
+         SET typical_wpm=?, updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
+         WHERE user_id=?",
+        params![blended, user],
+    )?;
+    Ok(())
+}
+
 fn session_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let duration = row.get::<_, i64>(5)?;
+    let words = row.get::<_, Option<i64>>(13)?;
+    let wpm = words
+        .filter(|w| *w > 0 && duration > 0)
+        .map(|w| (w * 60) / duration);
     Ok(json!({
         "id": row.get::<_, i64>(0)?,
         "bookId": row.get::<_, i64>(1)?,
         "sessionId": row.get::<_, String>(2)?,
         "startedAt": row.get::<_, String>(3)?,
         "endedAt": row.get::<_, String>(4)?,
-        "durationSeconds": row.get::<_, i64>(5)?,
+        "durationSeconds": duration,
         "progressStart": row.get::<_, Option<f64>>(6)?,
         "progressEnd": row.get::<_, Option<f64>>(7)?,
         "progressDelta": row.get::<_, Option<f64>>(8)?,
@@ -604,17 +665,19 @@ fn session_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "source": row.get::<_, String>(10)?,
         "format": row.get::<_, Option<String>>(11)?,
         "charsDelta": row.get::<_, Option<i64>>(12)?,
-        "pagesDelta": row.get::<_, Option<i64>>(13)?,
-        "deviceId": row.get::<_, Option<String>>(14)?,
-        "deviceName": row.get::<_, Option<String>>(15)?,
-        "timezoneOffsetMinutes": row.get::<_, i32>(16)?,
-        "createdAt": row.get::<_, String>(17)?,
+        "wordsDelta": words,
+        "wordsPerMinute": wpm,
+        "pagesDelta": row.get::<_, Option<i64>>(14)?,
+        "deviceId": row.get::<_, Option<String>>(15)?,
+        "deviceName": row.get::<_, Option<String>>(16)?,
+        "timezoneOffsetMinutes": row.get::<_, i32>(17)?,
+        "createdAt": row.get::<_, String>(18)?,
     }))
 }
 
 const SESSION_SELECT: &str = "SELECT id, book_id, client_session_id, started_at, ended_at,
     duration_seconds, progress_start, progress_end, progress_delta, session_type, source, format,
-    chars_delta, pages_delta, device_id, device_name, timezone_offset_minutes, created_at
+    chars_delta, words_delta, pages_delta, device_id, device_name, timezone_offset_minutes, created_at
     FROM reading_sessions";
 
 pub(super) async fn post_file_session(
@@ -788,10 +851,11 @@ pub(super) async fn get_prefs(
         .db(move |db| {
             let user = authenticate(db, &headers)?;
             ensure_defaults(db, user)?;
-            let (tz, offset): (String, i32) = db.query_row(
-                "SELECT timezone, timezone_offset_minutes FROM user_reading_defaults WHERE user_id=?",
+            let (tz, offset, typical_wpm): (String, i32, Option<f64>) = db.query_row(
+                "SELECT timezone, timezone_offset_minutes, typical_wpm
+                 FROM user_reading_defaults WHERE user_id=?",
                 params![user],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             let year = current_year();
             let goal: Option<i64> = db
@@ -804,6 +868,7 @@ pub(super) async fn get_prefs(
             Ok(Json(json!({
                 "timezone": tz,
                 "timezoneOffsetMinutes": offset,
+                "typicalWpm": typical_wpm.map(|n| n.round() as i64),
                 "year": year,
                 "annualGoalBooks": goal,
             })))
@@ -996,5 +1061,7 @@ pub(crate) fn migrate(db: &Connection) -> rusqlite::Result<()> {
         "INSERT OR IGNORE INTO schema_flags(flag) VALUES ('reading_stats_capture_v1')",
         [],
     );
+    let _ = db.execute_batch("ALTER TABLE reading_sessions ADD COLUMN words_delta INTEGER");
+    let _ = db.execute_batch("ALTER TABLE user_reading_defaults ADD COLUMN typical_wpm REAL");
     Ok(())
 }

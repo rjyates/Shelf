@@ -3621,6 +3621,8 @@ async fn reading_sessions_idempotent_and_daily_rollup() {
         "startProgress": 36.5,
         "sessionType": "read",
         "source": "web",
+        "wordsDelta": 1800,
+        "wordsPerMinute": 120,
         "timezoneOffsetMinutes": 0
     });
     assert_eq!(
@@ -3667,6 +3669,19 @@ async fn reading_sessions_idempotent_and_daily_rollup() {
     assert_eq!(sessions[0]["durationSeconds"], 900);
     assert_eq!(sessions[0]["progressEnd"], 42.0);
     assert_eq!(sessions[0]["source"], "web");
+    assert_eq!(sessions[0]["wordsDelta"], 1800);
+    assert_eq!(sessions[0]["wordsPerMinute"], 120);
+
+    let prefs = call(
+        &app,
+        "GET",
+        "/api/v1/reading-prefs",
+        Value::Null,
+        Some(&token),
+    )
+    .await
+    .1;
+    assert_eq!(prefs["typicalWpm"], 120);
 
     let daily = call(
         &app,
