@@ -43,7 +43,7 @@ One `compose.yaml`. Change the image tag and uncomment the matching GPU block al
 | --- | --- | --- |
 | `ghcr.io/rjyates/shelf-server:latest` | nothing | CPU only |
 | `…:cuda` | NVIDIA block (`runtime: nvidia`, …) | [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) |
-| `…:rocm` | AMD block (`/dev/dri`, `/dev/kfd`, `group_add`) | AMD drivers; user in `render`/`video`. Image ships Mesa ≥25 (bookworm-backports) for RDNA3.5 iGPUs (860M/880M/890M); bookworm’s Mesa 22 cannot initialize those chips. |
+| `…:rocm` | AMD block (`/dev/dri`, `/dev/kfd`, `group_add`) | AMD drivers; user in `render`/`video`. Image is Debian trixie with Mesa ≥25 for RDNA3.5 iGPUs (860M/880M/890M). |
 
 Example — AMD:
 
