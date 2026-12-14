@@ -47,6 +47,15 @@ void main() {
     );
   });
 
+  test('progressPercent floors like the web library (not round)', () {
+    // Hitchhiker's on consus: 0.029343 → web 2%, old mobile round → 3%.
+    expect(progressPercent(0.029343), 2);
+    expect(progressPercent(0.0), 0);
+    expect(progressPercent(0.999), 99);
+    expect(progressPercent(1.0), 100);
+    expect(progressPercent(0.5), 50);
+  });
+
   test('library blurb uses average progress instead of EPUB pages_read', () {
     expect(libraryReadingBlurb([]), '0 books');
     expect(
@@ -84,7 +93,7 @@ void main() {
           'pages_read': 25,
         }),
       ]),
-      '2 books · 38% average progress',
+      '2 books · 37% average progress',
     );
   });
 

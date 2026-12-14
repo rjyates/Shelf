@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'achievement_watch.dart';
 import 'api.dart';
 import 'audiobook_screen.dart';
 import 'catalogue_cache.dart';
@@ -771,11 +772,15 @@ class _LibraryScreenState extends State<LibraryScreen>
     const _OpenProgress(label: 'Opening…'),
   );
   StreamSubscription<List<ConnectivityResult>>? _connectivity;
+  late final AchievementPresenter _achievements = AchievementPresenter(
+    widget.api,
+  );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_achievements.warm());
     _refresh();
     _connectivity = Connectivity().onConnectivityChanged.listen((results) {
       final online = canReachShelfServer(results, widget.api.base);
@@ -812,6 +817,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (mounted) setState(() => _syncing = true);
     try {
       await _refresh();
+      if (mounted) await _achievements.check(context);
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -1155,6 +1161,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       current: _profile,
       onChosen: _changeProfile,
       api: widget.api,
+      achievements: _achievements,
       onSignOut: () async {
         if (Navigator.of(context).canPop()) {
           Navigator.of(context).pop();
@@ -1178,6 +1185,17 @@ class _LibraryScreenState extends State<LibraryScreen>
         }
       },
     );
+    if (mounted) await _achievements.check(context);
+  }
+
+  Future<void> _openInsights() async {
+    await openInsightsScreen(
+      context: context,
+      api: widget.api,
+      achievements: _achievements,
+    );
+    if (!mounted) return;
+    await _achievements.check(context);
   }
 
   void _openBook(Book book) {
@@ -2174,10 +2192,12 @@ class _LibraryScreenState extends State<LibraryScreen>
             localFile: local,
             localTracksDir: tracksDir,
             covers: CoverCache(epubs.root),
+            achievements: _achievements,
           ),
         ),
       );
       await _refresh();
+      if (mounted) await _achievements.check(context);
     } catch (error) {
       closePrepareDialog();
       if (mounted) setState(() => _error = error.toString());
@@ -2360,10 +2380,12 @@ class _LibraryScreenState extends State<LibraryScreen>
             book: book,
             epubs: epubs,
             outbox: widget.outbox,
+            achievements: _achievements,
           ),
         ),
       );
       await _refresh();
+      if (mounted) await _achievements.check(context);
     } catch (error) {
       closePrepareDialog();
       if (mounted) {
@@ -2445,8 +2467,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
           IconButton(
             tooltip: 'Insights',
-            onPressed: () =>
-                openInsightsScreen(context: context, api: widget.api),
+            onPressed: _openInsights,
             icon: const Icon(Icons.insights_outlined, size: 26),
           ),
           IconButton(
@@ -3202,7 +3223,7 @@ class _BookTile extends StatelessWidget {
             : null,
     };
     final progressLabel = formatLabel != null
-        ? '${(book.percentage * 100).round()}% ${book.isAudio ? 'played' : 'read'} · $formatLabel'
+        ? '${progressPercent(book.percentage)}% ${book.isAudio ? 'played' : 'read'} · $formatLabel'
         : '${book.pagesRead} / ${book.totalPages} pages';
     final action = opening
         ? 'Opening…'
@@ -3265,7 +3286,7 @@ class _BookTile extends StatelessWidget {
         const SizedBox(height: 14),
         Semantics(
           label: book.isImported
-              ? '${book.title}: ${(book.percentage * 100).round()}% read'
+              ? '${book.title}: ${progressPercent(book.percentage)}% read'
               : '${book.title}: ${book.pagesRead} of ${book.totalPages} pages',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

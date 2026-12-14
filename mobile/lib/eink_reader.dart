@@ -17,7 +17,6 @@ import 'ink_stroke.dart';
 import 'listen_mode.dart';
 import 'listen_sync_prefs.dart';
 import 'media_overlay_cache.dart';
-import 'achievement_toast.dart';
 import 'achievement_watch.dart';
 import 'media_overlay_locator.dart';
 import 'media_overlay_player.dart';
@@ -56,11 +55,13 @@ class EinkReaderScreen extends StatefulWidget {
     required this.book,
     required this.epubs,
     this.outbox,
+    this.achievements,
   });
   final ShelfApi api;
   final Book book;
   final EpubStore epubs;
   final SyncOutbox? outbox;
+  final AchievementPresenter? achievements;
 
   @override
   State<EinkReaderScreen> createState() => _EinkReaderScreenState();
@@ -107,7 +108,8 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   var _listenVolume = 1.0;
   var _syncOffsetMs = 0;
   ReadingSessionTracker? _readingSession;
-  late final AchievementWatch _achievements = AchievementWatch(widget.api);
+  late final AchievementPresenter _achievements =
+      widget.achievements ?? AchievementPresenter(widget.api);
 
   /// Last SMIL cue when listen stopped — resume here on the same HTML page.
   int? _moResumeIndex;
@@ -183,7 +185,8 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         }
       },
     )..attach();
-    unawaited(_achievements.warm());
+    // Shell usually warms; local fallback covers open-without-library.
+    if (widget.achievements == null) unawaited(_achievements.warm());
     _showControls.addListener(_onChromeChanged);
     _nativeStrokeSub = _einkRefresh.nativeStrokes.listen((stroke) {
       unawaited(_saveInkStroke(stroke, rebuild: false));
@@ -232,13 +235,8 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   }
 
   Future<void> _toastNewAchievements() async {
-    try {
-      final fresh = await _achievements.pollNew();
-      if (!mounted || fresh.isEmpty) return;
-      await showAchievementUnlocks(context, fresh);
-    } catch (_) {
-      // Achievements are best-effort while reading.
-    }
+    if (!mounted) return;
+    await _achievements.check(context);
   }
 
   void _armIdleTimer() {
@@ -247,9 +245,18 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     // Keep the page awake while narration or TTS is actually playing.
     if (_listenPlaying) return;
     _idleTimer = Timer(Duration(minutes: _screensaverMinutes), () {
-      if (!mounted || _listenPlaying) return;
-      setState(() => _screensaverVisible = true);
+      unawaited(_enterScreensaver());
     });
+  }
+
+  /// Flush the reading session (and toast unlocks) before covering the page so
+  /// achievements are not buried under the sleep cover.
+  Future<void> _enterScreensaver() async {
+    if (!mounted || _listenPlaying) return;
+    await _readingSession?.endSession();
+    if (!mounted || _listenPlaying) return;
+    if (_screensaverVisible) return;
+    setState(() => _screensaverVisible = true);
   }
 
   void _onChromeChanged() {
@@ -1462,7 +1469,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
             pageCount: _pageCount,
             publication: _publication,
           );
-    return '${(percentage * 100).round()}%';
+    return '${progressPercent(percentage)}%';
   }
 
   @override

@@ -1,8 +1,7 @@
-//! Sync HTTP client for Storyteller `ghost-story serve` CTC emissions.
+//! CTC STEM emit for Combine (`worker` → `run_align_ctc`).
 //!
-//! Protocol: upload audio by SHA-256 → POST job → poll → download STEM bytes.
-//! Combine always uses CTC emit (`worker` → `run_align_ctc`). Defaults to loopback
-//! ghost-story inside the Shelf image (`http://127.0.0.1:8765`, key `shelf-internal`).
+//! Default: in-process Rust MMS ONNX (`mms_emit`) with STEM work-dir cache.
+//! Opt-in HTTP ghost-story: `SHELF_CTC_EMIT_BACKEND=http` (legacy/debug only).
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -89,7 +88,7 @@ impl CtcEmitClient {
         )
     }
 
-    /// Upload `audio`, run emissions job, write STEM body to `work_dir/{audio_stem}.stem`.
+    /// Emit STEM for `audio` into `work_dir/{audio_stem}.stem`.
     ///
     /// Reuses an existing STEM when present (Storyteller emit cache) so a failed
     /// SYNC can restart without re-emitting — including a sole `*.stem` left from
@@ -104,6 +103,22 @@ impl CtcEmitClient {
         if let Some(cached) = cached_stem_for_audio(work_dir, audio) {
             return Ok(cached);
         }
+        if emit_backend_http() {
+            return self.emit_file_http(audio, work_dir, opts);
+        }
+        let _ = (self, opts); // HTTP-only fields unused on the Rust path.
+        let paths = super::mms_emit::default_mms_model_paths()?;
+        let out = stem_cache_path(work_dir, audio);
+        super::mms_emit::emit_mms_stem_file(audio, &paths, Some(&out))
+    }
+
+    /// Legacy ghost-story HTTP emit (upload → job → download).
+    fn emit_file_http(
+        &self,
+        audio: &Path,
+        work_dir: &Path,
+        opts: &CtcEmitOpts,
+    ) -> Result<PathBuf, String> {
         let file_sha = sha256_file(audio)?;
         self.ensure_uploaded(audio, &file_sha)?;
 
@@ -299,6 +314,14 @@ impl CtcEmitClient {
             .map(|b| b.to_vec())
             .map_err(|e| format!("ctc emit download body: {e}"))
     }
+}
+
+/// `SHELF_CTC_EMIT_BACKEND=http` forces the legacy ghost-story HTTP client.
+fn emit_backend_http() -> bool {
+    std::env::var("SHELF_CTC_EMIT_BACKEND")
+        .ok()
+        .map(|v| v.eq_ignore_ascii_case("http"))
+        .unwrap_or(false)
 }
 
 fn stem_cache_path(work_dir: &Path, audio: &Path) -> PathBuf {

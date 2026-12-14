@@ -23,9 +23,8 @@ services:
       # - ./aax-tables:/aax-tables:ro
     restart: unless-stopped
     # --- GPU: change image tag; enable ONE vendor block (not both). CI has no /dev/kfd. ---
+    # Production CTC is CPU Rust/ORT; :cuda/:rocm keep device plumbing for deferred EP wiring.
     # NVIDIA (:cuda) — needs NVIDIA Container Toolkit
-    # environment:
-    #   GHOST_STORY_DEVICE: cuda
     # runtime: nvidia
     # deploy:
     #   resources:
@@ -34,9 +33,7 @@ services:
     #         - driver: nvidia
     #           count: all
     #           capabilities: [gpu]
-    # AMD (:rocm) — ghost-story CTC uses WebGPU/Mesa; pass ROCm device nodes
-    # environment:
-    #   GHOST_STORY_DEVICE: webgpu
+    # AMD (:rocm) — Mesa/Vulkan device nodes for future WebGPU/ORT EP
     #   # Ryzen AI 300 / gfx1152: uncomment if HIP tools need a supported gfx id
     #   # HSA_OVERRIDE_GFX_VERSION: "11.5.0"
     # devices:

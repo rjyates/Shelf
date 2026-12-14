@@ -14,6 +14,15 @@ class ShelfException implements Exception {
   String toString() => message;
 }
 
+/// Display percent for library/reader chrome — matches web `progressPercent`.
+/// Never rounds a sub-1 fraction up to the next whole percent (or to 100).
+int progressPercent(double frac) {
+  if (frac >= 1) return 100;
+  if (frac <= 0) return 0;
+  final n = (frac * 100).floor();
+  return n > 99 ? 99 : n;
+}
+
 /// Human-readable download status for the open/download dialog.
 String formatDownloadProgress(int received, int? total) {
   if (total != null && total > 0) {
@@ -408,7 +417,7 @@ String libraryReadingBlurb(List<Book> books) {
   final average =
       started.map((book) => book.progressFraction).reduce((a, b) => a + b) /
       started.length;
-  return '${books.length} books · ${(average * 100).round()}% average progress';
+  return '${books.length} books · ${progressPercent(average)}% average progress';
 }
 
 /// Optional filters for GET /api/v1/books.

@@ -399,7 +399,7 @@ fn run_one_inner(db: &Connection, data_dir: &FsPath, work_id: i64) -> Result<(),
         output_path: out.clone(),
         chapter_href: None,
     };
-    // Production: CTC via in-image ghost-story. Script path is cargo/API tests only.
+    // Production: in-process Rust MMS CTC emit. Script path is cargo/API tests only.
     if let Some(scripted) = scripted_transcriber(data_dir) {
         let pipeline = AlignPipeline::new(scripted.as_ref());
         run_align(&pipeline, &req, on_progress)?;

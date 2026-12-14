@@ -3072,11 +3072,13 @@ async fn aax_import_converts_to_m4b_keeping_source() {
 
     // Conversion runs on the shared blocking pool; parallel Argon2 logins can delay it on CI.
     let mut ready = false;
-    for _ in 0..200 {
+    let mut last = Value::Null;
+    for _ in 0..600 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let catalogue = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
             .await
             .1;
+        last = catalogue.clone();
         if catalogue[0]["format"] == "m4b" && catalogue[0]["conversion_status"] == "ready" {
             ready = true;
             break;
@@ -3085,7 +3087,7 @@ async fn aax_import_converts_to_m4b_keeping_source() {
             panic!("conversion failed: {catalogue}");
         }
     }
-    assert!(ready, "AAX did not convert to M4B in time");
+    assert!(ready, "AAX did not convert to M4B in time: {last}");
 
     let source = {
         let response = app
