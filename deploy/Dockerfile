@@ -20,7 +20,7 @@ RUN npm run build
 FROM rust:1.99.1-bookworm AS build
 WORKDIR /src
 # ort aarch64 static libs need GCC 14 libstdc++ symbols (_M_replace_cold, __cxa_call_terminate).
-# Link libstdc++ statically so the final bookworm image does not need trixie's .so.
+# Prefer -static-libstdc++; runtime still installs trixie libstdc++6 for residual DT_NEEDED.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
     && printf 'deb http://deb.debian.org/debian trixie main\n' \
@@ -51,7 +51,14 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 LABEL org.opencontainers.image.title="shelf-server"
 LABEL shelf.gpu.variant="${SHELF_GPU_VARIANT}"
 
+# ORT-linked binary needs GCC 14 GLIBCXX/CXXABI (build uses trixie libstdc++-14);
+# -static-libstdc++ still leaves a dynamic libstdc++.so.6 requirement on arm64.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg util-linux \
+    && printf 'deb http://deb.debian.org/debian trixie main\n' \
+         >/etc/apt/sources.list.d/trixie.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t trixie libstdc++6 \
+    && rm -f /etc/apt/sources.list.d/trixie.list \
     && case "${SHELF_GPU_VARIANT}" in \
          cuda|rocm) \
            printf 'deb http://deb.debian.org/debian bookworm-backports main\n' \
