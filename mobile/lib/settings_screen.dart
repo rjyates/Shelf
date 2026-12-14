@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'achievement_watch.dart';
 import 'android_update.dart';
 import 'api.dart';
 import 'display_profile.dart';
@@ -23,6 +24,7 @@ class SettingsScreen extends StatefulWidget {
     required this.profile,
     required this.onProfileChanged,
     this.api,
+    this.achievements,
     this.onSignOut,
     this.onScanLibrary,
     this.onSyncMetadata,
@@ -33,6 +35,7 @@ class SettingsScreen extends StatefulWidget {
 
   /// When signed in, library maintenance + sign-out are available.
   final ShelfApi? api;
+  final AchievementPresenter? achievements;
   final Future<void> Function()? onSignOut;
   final Future<void> Function()? onScanLibrary;
   final Future<void> Function()? onSyncMetadata;
@@ -50,6 +53,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadIdle();
+    final achievements = widget.achievements;
+    if (achievements != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        achievements.check(context);
+      });
+    }
   }
 
   Future<void> _loadIdle() async {
@@ -148,7 +158,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () {
                 final api = widget.api;
                 if (api == null) return;
-                openInsightsScreen(context: context, api: api);
+                openInsightsScreen(
+                  context: context,
+                  api: api,
+                  achievements: widget.achievements,
+                );
               },
             ),
             const SizedBox(height: 28),
@@ -198,6 +212,7 @@ Future<void> openSettingsScreen({
   required DisplayProfile current,
   required Future<void> Function(DisplayProfile profile) onChosen,
   ShelfApi? api,
+  AchievementPresenter? achievements,
   Future<void> Function()? onSignOut,
   Future<void> Function()? onScanLibrary,
   Future<void> Function()? onSyncMetadata,
@@ -208,6 +223,7 @@ Future<void> openSettingsScreen({
         profile: current,
         onProfileChanged: onChosen,
         api: api,
+        achievements: achievements,
         onSignOut: onSignOut,
         onScanLibrary: onScanLibrary,
         onSyncMetadata: onSyncMetadata,

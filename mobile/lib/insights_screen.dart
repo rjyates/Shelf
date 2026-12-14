@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'achievement_watch.dart';
 import 'api.dart';
 
 const _ink = Color(0xff111111);
@@ -78,17 +79,21 @@ int heatmapLevel(int seconds, int maxSeconds) {
 Future<void> openInsightsScreen({
   required BuildContext context,
   required ShelfApi api,
+  AchievementPresenter? achievements,
 }) {
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => InsightsScreen(api: api)),
+    MaterialPageRoute<void>(
+      builder: (_) => InsightsScreen(api: api, achievements: achievements),
+    ),
   );
 }
 
 /// Mobile Insights: pulse, activity heatmap, sources, sessions, achievements.
 class InsightsScreen extends StatefulWidget {
-  const InsightsScreen({super.key, required this.api});
+  const InsightsScreen({super.key, required this.api, this.achievements});
 
   final ShelfApi api;
+  final AchievementPresenter? achievements;
 
   @override
   State<InsightsScreen> createState() => _InsightsScreenState();
@@ -138,6 +143,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
         _stats = stats;
         _loading = false;
       });
+      // Same GET awarded keys on the server; toast any the shell has not seen.
+      await widget.achievements?.check(context);
     } catch (error) {
       if (!mounted) return;
       setState(() {

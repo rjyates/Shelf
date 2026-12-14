@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'achievement_watch.dart';
 import 'api.dart';
 import 'audiobook_handler.dart';
 import 'cover_cache.dart';
@@ -26,6 +27,7 @@ class AudiobookScreen extends StatefulWidget {
     this.localFile,
     this.localTracksDir,
     this.covers,
+    this.achievements,
   });
 
   final ShelfApi api;
@@ -39,6 +41,8 @@ class AudiobookScreen extends StatefulWidget {
 
   /// Durable cover cache (same offline root as EpubStore).
   final CoverCache? covers;
+
+  final AchievementPresenter? achievements;
 
   @override
   State<AudiobookScreen> createState() => _AudiobookScreenState();
@@ -67,6 +71,8 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
   int? _sleepRemainingSec;
   int? _sleepPresetMin;
   ReadingSessionTracker? _readingSession;
+  late final AchievementPresenter _achievements =
+      widget.achievements ?? AchievementPresenter(widget.api);
 
   static const _rates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   static const _sleepPresets = [5, 10, 15, 30, 60];
@@ -89,9 +95,11 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
       onSessionEnd: (payload) async {
         try {
           await widget.api.postReadingSession(widget.book.id, payload.toJson());
+          if (mounted) await _achievements.check(context);
         } catch (_) {}
       },
     )..attach();
+    if (widget.achievements == null) unawaited(_achievements.warm());
     unawaited(_start());
   }
 

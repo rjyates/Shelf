@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'achievement_toast.dart';
@@ -9,11 +9,14 @@ import 'api.dart';
 
 /// Remembers previously earned achievement keys so we only toast new unlocks.
 class AchievementWatch {
-  AchievementWatch(this.api, {this._root});
+  // Named [root] stays public for tests; field stays private.
+  // ignore: prefer_initializing_formals
+  AchievementWatch(this.api, {Directory? root}) : _root = root;
 
   final ShelfApi api;
   Directory? _root;
   Set<String>? _known;
+  var _primed = false;
 
   Future<Directory> _dir() async {
     if (_root != null) return _root!;
@@ -52,23 +55,32 @@ class AchievementWatch {
     await file.writeAsString(jsonEncode(keys.toList()..sort()));
   }
 
-  /// Seed known keys without toasting (call when opening the reader).
+  /// Seed known keys without toasting (call when the signed-in shell opens).
   Future<void> warm() async {
     try {
       final earned = await _fetchEarned();
-      final known = await _load();
-      if (known.isEmpty && earned.isNotEmpty) {
-        await _save(earned.keys.toSet());
-      }
+      await _save(earned.keys.toSet());
+      _primed = true;
     } catch (error) {
       debugPrint('achievement warm failed: $error');
     }
   }
 
   /// Evaluate achievements on the server and return newly unlocked ones.
+  ///
+  /// The first successful fetch with an empty local store is treated as a quiet
+  /// baseline so a back-catalog of already-earned keys does not flood the UI.
   Future<List<AchievementUnlock>> pollNew() async {
     final earned = await _fetchEarned();
     final known = await _load();
+    if (!_primed) {
+      if (known.isEmpty) {
+        await _save(earned.keys.toSet());
+        _primed = true;
+        return [];
+      }
+      _primed = true;
+    }
     final fresh = <AchievementUnlock>[];
     for (final entry in earned.entries) {
       if (!known.contains(entry.key)) {
@@ -101,5 +113,34 @@ class AchievementWatch {
       }
     }
     return out;
+  }
+}
+
+/// App-shell helper: warm once, then toast unlocks on any screen that has a
+/// [BuildContext] (library, reader, settings, insights, listen).
+class AchievementPresenter {
+  AchievementPresenter(ShelfApi api, {Directory? root})
+    : watch = AchievementWatch(api, root: root);
+
+  final AchievementWatch watch;
+  Future<void>? _inflight;
+
+  Future<void> warm() => watch.warm();
+
+  /// Poll the server and show any newly earned unlocks on [context].
+  Future<void> check(BuildContext context) {
+    return _inflight ??= _check(context).whenComplete(() {
+      _inflight = null;
+    });
+  }
+
+  Future<void> _check(BuildContext context) async {
+    try {
+      final fresh = await watch.pollNew();
+      if (!context.mounted || fresh.isEmpty) return;
+      await showAchievementUnlocks(context, fresh);
+    } catch (_) {
+      // Achievements are best-effort chrome.
+    }
   }
 }

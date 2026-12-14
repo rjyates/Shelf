@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 class AchievementUnlock {
@@ -23,54 +25,77 @@ class AchievementUnlock {
   }
 }
 
-/// Xbox/Steam-shaped unlock banner: slides in, tap or timeout to dismiss.
+/// Xbox/Steam-shaped unlock banner: slides in above the current route (including
+/// the reader sleep cover), tap or timeout to dismiss.
 Future<void> showAchievementUnlocks(
   BuildContext context,
   List<AchievementUnlock> unlocks, {
   Duration display = const Duration(seconds: 4),
 }) async {
   if (!context.mounted || unlocks.isEmpty) return;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
   for (final unlock in unlocks) {
     if (!context.mounted) return;
-    if (messenger != null) {
-      messenger.hideCurrentSnackBar();
-      final closed = messenger.showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: const Color(0xff111111),
-          elevation: 0,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          padding: EdgeInsets.zero,
-          duration: display,
-          content: _AchievementBanner(unlock: unlock),
-        ),
-      );
-      await closed.closed;
+    if (overlay != null) {
+      await _showOverlayBanner(overlay, unlock, display);
     } else {
-      await showGeneralDialog<void>(
-        context: context,
-        barrierDismissible: true,
-        barrierLabel: 'Dismiss achievement',
-        barrierColor: Colors.transparent,
-        pageBuilder: (ctx, _, _) => SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 48, left: 16, right: 16),
-              child: Material(
-                color: Colors.transparent,
-                child: GestureDetector(
-                  onTap: () => Navigator.of(ctx).pop(),
-                  child: _AchievementBanner(unlock: unlock),
-                ),
-              ),
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger != null) {
+        messenger.hideCurrentSnackBar();
+        final closed = messenger.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xff111111),
+            elevation: 0,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            padding: EdgeInsets.zero,
+            duration: display,
+            content: _AchievementBanner(unlock: unlock),
+          ),
+        );
+        await closed.closed;
+      }
+    }
+  }
+}
+
+Future<void> _showOverlayBanner(
+  OverlayState overlay,
+  AchievementUnlock unlock,
+  Duration display,
+) async {
+  final done = Completer<void>();
+  late OverlayEntry entry;
+  Timer? timer;
+
+  void dismiss() {
+    timer?.cancel();
+    if (!done.isCompleted) {
+      entry.remove();
+      done.complete();
+    }
+  }
+
+  entry = OverlayEntry(
+    builder: (ctx) => SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 48, left: 16, right: 16),
+          child: Material(
+            color: Colors.transparent,
+            child: GestureDetector(
+              onTap: dismiss,
+              child: _AchievementBanner(unlock: unlock),
             ),
           ),
         ),
-      );
-    }
-  }
+      ),
+    ),
+  );
+  overlay.insert(entry);
+  timer = Timer(display, dismiss);
+  await done.future;
 }
 
 class _AchievementBanner extends StatelessWidget {
