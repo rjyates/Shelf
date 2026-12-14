@@ -169,6 +169,39 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertIn("publish_gpu_variant_images", src)
         self.assertIn("SHELF_GPU_VARIANT=", src)
         self.assertIn("linux/amd64,linux/arm64", src)
+        self.assertIn("run_with_registry_retry", src)
+        self.assertIn("unknown blob", src)
+
+    def test_unknown_blob_push_errors_are_retriable(self):
+        retriable = subprocess.CalledProcessError(
+            1,
+            ("docker", "push", "ghcr.io/rjyates/shelf-server:0.27.0-amd64"),
+            stderr=b"unknown blob\n",
+        )
+        permanent = subprocess.CalledProcessError(
+            1,
+            ("docker", "push", "ghcr.io/rjyates/shelf-server:0.27.0-amd64"),
+            stderr=b"denied: permission denied\n",
+        )
+        self.assertTrue(publish.is_retriable_registry_error(retriable))
+        self.assertFalse(publish.is_retriable_registry_error(permanent))
+
+    def test_registry_retry_repushes_after_unknown_blob(self):
+        calls = {"n": 0}
+
+        def fake_run(args, check=True, capture_output=True):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise subprocess.CalledProcessError(1, args, stderr=b"unknown blob\n")
+            return subprocess.CompletedProcess(args, 0, stdout=b"pushed\n", stderr=b"")
+
+        with (
+            patch.object(publish.subprocess, "run", side_effect=fake_run),
+            patch.object(publish.time, "sleep"),
+        ):
+            result = publish.run_with_registry_retry("docker", "push", "ghcr.io/example:tag", sleep_sec=0)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(result.returncode, 0)
 
 
 class ImageIndexTests(unittest.TestCase):
