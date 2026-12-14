@@ -389,6 +389,7 @@ CREATE TABLE IF NOT EXISTS reading_sessions (
     CHECK(source IN ('web','android','ios','manual','koreader','kobo')),
   format TEXT,
   chars_delta INTEGER,
+  words_delta INTEGER,
   pages_delta INTEGER,
   device_id TEXT,
   device_name TEXT,
@@ -461,6 +462,7 @@ CREATE TABLE IF NOT EXISTS user_reading_defaults (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   timezone TEXT NOT NULL DEFAULT 'UTC',
   timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+  typical_wpm REAL,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 

@@ -211,7 +211,19 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     if (_screensaverVisible) {
       setState(() => _screensaverVisible = false);
     }
+    _readingSession?.onActivity();
     _armIdleTimer();
+  }
+
+  Future<void> _samplePageWords() async {
+    final session = _readingSession;
+    if (session == null) return;
+    // Brief settle so the new page has painted before counting.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    final words = await _einkRefresh.countVisibleWords();
+    if (words == null) return;
+    session.notePageWords(words);
   }
 
   void _armIdleTimer() {
@@ -485,6 +497,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         setState(() => _currentLocator = locator);
         unawaited(_persist(locator));
         _noteActivity();
+        unawaited(_samplePageWords());
         // Clear the native ink overlay on page turns (no PixelCopy — unsafe).
         if (_inkMode && _einkRefresh.hostLive) {
           unawaited(_einkRefresh.clearInkLayer());

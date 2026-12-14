@@ -134,7 +134,44 @@ class EinkRefreshPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
         endInk()
         result.success(null)
       }
+      "countVisibleWords" -> countVisibleWords(result)
       else -> result.notImplemented()
+    }
+  }
+
+  private fun countVisibleWords(result: MethodChannel.Result) {
+    val web = findWebView(activityView)
+    if (web == null) {
+      result.success(null)
+      return
+    }
+    val js =
+      """
+      (function(){
+        function visible(el){
+          if(!el||!el.getBoundingClientRect) return false;
+          var r=el.getBoundingClientRect();
+          return r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;
+        }
+        var root=document.body; if(!root) return 0;
+        var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+        var words=0,n;
+        while(n=walker.nextNode()){
+          if(!n.parentElement||!visible(n.parentElement)) continue;
+          var t=(n.nodeValue||'').trim();
+          if(t) words+=t.split(/\s+/).filter(Boolean).length;
+        }
+        return words;
+      })();
+      """.trimIndent()
+    try {
+      web.evaluateJavascript(js) { value ->
+        val cleaned = value?.trim()?.trim('"')
+        result.success(cleaned?.toIntOrNull())
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "countVisibleWords failed", t)
+      result.success(null)
     }
   }
 
