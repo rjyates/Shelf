@@ -2,7 +2,7 @@
 //!
 //! Ports `@storyteller-platform/ghost-story` 0.3.4 `emission/{CtcEmission,Wav2Vec2Onnx}`:
 //! 16 kHz mono → zero-mean/unit-var normalize → ONNX logits → log-softmax → dense STEM v3.
-//! Production Combine stays on in-image ghost-story until this matches golden + is wired (M14 slice 4).
+//! Production Combine uses this via `CtcEmitClient::emit_file` (M14 slice 4).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -313,15 +313,18 @@ pub fn emit_mms_stem_file(
     Ok(stem_path)
 }
 
-/// Prefer `SHELF_MMS_MODEL_DIR`, else `SHELF_DATA_DIR/ghost-story/models`, else repo `data/…`.
+/// Prefer `SHELF_MMS_MODEL_DIR`, else `$SHELF_DATA/ghost-story/models`, else repo `data/…`.
 pub fn default_mms_model_paths() -> Result<MmsModelPaths, String> {
     if let Ok(explicit) = std::env::var("SHELF_MMS_MODEL_DIR") {
         return MmsModelPaths::resolve(explicit);
     }
-    if let Ok(data) = std::env::var("SHELF_DATA_DIR") {
-        let under = PathBuf::from(data).join("ghost-story/models");
-        if let Ok(p) = MmsModelPaths::resolve(&under) {
-            return Ok(p);
+    // Compose/image use SHELF_DATA; SHELF_DATA_DIR kept as alias.
+    for key in ["SHELF_DATA", "SHELF_DATA_DIR"] {
+        if let Ok(data) = std::env::var(key) {
+            let under = PathBuf::from(data).join("ghost-story/models");
+            if let Ok(p) = MmsModelPaths::resolve(&under) {
+                return Ok(p);
+            }
         }
     }
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/ghost-story/models");

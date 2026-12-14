@@ -1,6 +1,6 @@
 """PR gate: full CTC Combine of samples/align-smoke/Four_Lamps → readaloud-verify.
 
-Runs against a live single-service Compose stack (ghost-story in the Shelf image).
+Runs against a live single-service Compose stack (in-process Rust MMS CTC emit).
 Asserts packaging and SMIL quality so Combine regressions fail the PR.
 """
 from __future__ import annotations

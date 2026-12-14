@@ -266,8 +266,7 @@ jobs:
           path: data/ghost-story
           key: ghost-story-ctc-${{ hashFiles('deploy/Dockerfile', 'deploy/entrypoint.sh') }}
           restore-keys: ghost-story-ctc-
-      # MMS ONNX + Node can spike past the 7Gi runner; Four Lamps flake was emit poll
-      # connection reset when ghost-story was OOM-killed mid-job.
+      # MMS ONNX can spike past the 7Gi runner during first-boot model install / emit.
       - name: Add swap for CTC model load
         run: |
           # Runners sometimes already have /swapfile active from a prior job/image.
@@ -280,7 +279,7 @@ jobs:
             sudo swapon /swapfile
           fi
           free -h
-      - name: Build shelf image (CTC in-image)
+      - name: Build shelf image (Rust MMS CTC in-process)
         run: |
           mkdir -p data/files data/ghost-story books
           # compose.yaml is the published CPU image (no /dev/kfd); build from this SHA.
@@ -288,21 +287,18 @@ jobs:
       - name: Start Shelf Compose
         run: |
           docker compose -p shelf-ctc-gate -f compose.yaml up -d --pull never
-          # Wait for shelf health (entrypoint installs CTC model + starts ghost-story).
-          for i in $(seq 1 120); do
+          # Wait for shelf health (entrypoint may download MMS ONNX on first boot).
+          for i in $(seq 1 180); do
             if curl -sf http://127.0.0.1:8080/api/v1/health >/dev/null; then
               echo "shelf ready"
               break
             fi
-            if [ "$i" -eq 120 ]; then
+            if [ "$i" -eq 180 ]; then
               docker compose -p shelf-ctc-gate -f compose.yaml logs --tail=200
               exit 1
             fi
             sleep 5
           done
-          docker compose -p shelf-ctc-gate -f compose.yaml exec -T shelf \
-            curl -sf -H "Authorization: Bearer shelf-internal" \
-            http://127.0.0.1:8765/v1/capabilities >/dev/null
       - name: Four Lamps CTC Combine gate
         env:
           SHELF_GATE_BASE: http://127.0.0.1:8080/api/v1

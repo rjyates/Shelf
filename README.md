@@ -31,13 +31,13 @@ Run:
 docker compose up -d
 ```
 
-Open [localhost:8080](http://localhost:8080) and create your account. There is no default password, database service, or required environment file. One container includes Combine/readalong (CTC via ghost-story on loopback). `/data` stores the SQLite database, sessions, imported EPUB bytes, covers, saved reader positions, and the CTC model cache under `ghost-story/` (downloaded on first boot, ~1.2GB). Back up this volume. A host directory works in place of the named volume, for example `./data:/data`. A root-owned folder is given to uid 10001 on startup. A folder you already own is left alone, and the server runs as that user. The optional books mount is reserved for future folder scanning; it is not automatically imported.
+Open [localhost:8080](http://localhost:8080) and create your account. There is no default password, database service, or required environment file. One container includes Combine/readalong (in-process Rust MMS CTC emit). `/data` stores the SQLite database, sessions, imported EPUB bytes, covers, saved reader positions, and the CTC model cache under `ghost-story/` (downloaded on first boot, ~1.2GB). Back up this volume. A host directory works in place of the named volume, for example `./data:/data`. A root-owned folder is given to uid 10001 on startup. A folder you already own is left alone, and the server runs as that user. The optional books mount is reserved for future folder scanning; it is not automatically imported.
 
 For repeatable installations, use the version-pinned Compose file attached to a [server release](https://github.com/rjyates/Shelf/releases). The published image includes Linux amd64 and arm64.
 
 ### Faster Combine with a GPU (optional)
 
-One `compose.yaml`. Change the image tag and uncomment the matching GPU block already in that file (NVIDIA or AMD — not both). CTC emit supports `cpu`, `cuda`, and `webgpu`.
+One `compose.yaml`. Change the image tag and uncomment the matching GPU block already in that file (NVIDIA or AMD — not both). Production CTC emit is **CPU** Rust/ORT today; CUDA/WebGPU execution-provider wiring is a deferred M14 leftover. `:cuda` / `:rocm` tags still ship Mesa/NVIDIA device plumbing for that future path.
 
 | Tag | Uncomment in compose | Host needs |
 | --- | --- | --- |
@@ -49,8 +49,6 @@ Example — AMD:
 
 ```yaml
 image: ghcr.io/rjyates/shelf-server:rocm
-environment:
-  GHOST_STORY_DEVICE: webgpu
 devices:
   - /dev/dri:/dev/dri
   - /dev/kfd:/dev/kfd
@@ -59,7 +57,7 @@ group_add:
   - video
 ```
 
-Building from this repo: set `build.args.SHELF_GPU_VARIANT` to `cuda` or `rocm` (same comments in `compose.yaml`). Override device anytime with `GHOST_STORY_DEVICE=cpu|cuda|webgpu|auto`; the entrypoint falls back to CPU if device nodes are missing. Each server release also pushes multi-arch `:cuda` / `:rocm` (plus `X.Y.Z-cuda` / `X.Y.Z-rocm`) from the same SHA with `SHELF_GPU_VARIANT`; `:latest` remains the smoke-tested CPU image.
+Building from this repo: set `build.args.SHELF_GPU_VARIANT` to `cuda` or `rocm` (same comments in `compose.yaml`). Each server release also pushes multi-arch `:cuda` / `:rocm` (plus `X.Y.Z-cuda` / `X.Y.Z-rocm`) from the same SHA with `SHELF_GPU_VARIANT`; `:latest` remains the smoke-tested CPU image.
 
 ### Build the unreleased source
 

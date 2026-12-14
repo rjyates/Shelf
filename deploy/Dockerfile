@@ -1,12 +1,11 @@
-# Shelf server image: Rust binary + Book Orbit reader + in-process ghost-story (CTC).
-# One container = full Combine/readalong. No sidecar, no Whisper fallback.
+# Shelf server image: Rust binary + Book Orbit reader + in-process Rust MMS CTC emit.
+# One container = full Combine/readalong. No sidecar, no Whisper fallback, no Node ghost-story.
 #
 # GPU variants (Storyteller-style tags):
 #   SHELF_GPU_VARIANT=cpu  → ghcr.io/.../shelf-server:latest (default)
 #   SHELF_GPU_VARIANT=cuda → ...:cuda  (NVIDIA ORT EP; pass nvidia devices)
 #   SHELF_GPU_VARIANT=rocm → ...:rocm  (AMD WebGPU/Mesa; pass /dev/dri + /dev/kfd)
-# ghost-story advertise cpu|cuda|webgpu — there is no separate ROCm ORT EP in upstream;
-# the :rocm tag means AMD GPU via WebGPU + Mesa Vulkan, matching Storyteller's AMD compose devices.
+# :rocm means AMD GPU via WebGPU + Mesa Vulkan, matching Storyteller's AMD compose devices.
 # :cuda/:rocm pull mesa-vulkan-drivers from bookworm-backports (Mesa ≥25) so RDNA3.5
 # iGPUs (gfx1150/1151/1152 — 860M/880M/890M) work; bookworm main Mesa 22.3 cannot.
 ARG SHELF_GPU_VARIANT=cpu
@@ -20,6 +19,17 @@ RUN npm run build
 
 FROM rust:1.99.1-bookworm AS build
 WORKDIR /src
+# ort aarch64 static libs need GCC 14 libstdc++ symbols (_M_replace_cold, __cxa_call_terminate).
+# Link libstdc++ statically so the final bookworm image does not need trixie's .so.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++ \
+    && printf 'deb http://deb.debian.org/debian trixie main\n' \
+         >/etc/apt/sources.list.d/trixie.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t trixie libstdc++-14-dev \
+    && rm -f /etc/apt/sources.list.d/trixie.list \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTFLAGS="-C link-arg=-static-libstdc++"
 COPY server/Cargo.toml server/Cargo.lock server/
 # Dependency crates stay cached when only the application sources change.
 RUN mkdir server/src \
@@ -34,7 +44,7 @@ ENV SHELF_VERSION=${VERSION}
 RUN find server/src server/schema.sql web -type f -exec touch {} + \
     && cargo build --manifest-path server/Cargo.toml --locked --release
 
-FROM node:24-bookworm-slim
+FROM debian:bookworm-slim
 ARG SHELF_GPU_VARIANT=cpu
 LABEL org.opencontainers.image.source="https://github.com/rjyates/Shelf"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
@@ -51,7 +61,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
                 libvulkan1 mesa-vulkan-drivers vulkan-tools ;; \
        esac \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install -g @storyteller-platform/ghost-story@^0.3.4 \
     && groupadd --system --gid 10001 shelf \
     && useradd --system --uid 10001 --gid 10001 --create-home shelf \
     && case "${SHELF_GPU_VARIANT}" in \
@@ -70,14 +79,9 @@ COPY deploy/entrypoint.sh /usr/local/bin/shelf-entrypoint
 COPY deploy/healthcheck.sh /usr/local/bin/shelf-healthcheck
 RUN chmod 755 /usr/local/bin/shelf-entrypoint /usr/local/bin/shelf-healthcheck
 
-# CTC emit talks to ghost-story on loopback inside this container (started by entrypoint).
+# CTC emit is in-process Rust MMS; models live under /data/ghost-story/models.
 ENV SHELF_DATA=/data \
     SHELF_LISTEN=0.0.0.0:8080 \
-    SHELF_CTC_EMIT_URL=http://127.0.0.1:8765 \
-    SHELF_CTC_EMIT_API_KEY=shelf-internal \
-    GHOST_STORY_API_KEY=shelf-internal \
-    GHOST_STORY_HOST=127.0.0.1 \
-    GHOST_STORY_PORT=8765 \
     SHELF_GPU_VARIANT=${SHELF_GPU_VARIANT} \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics

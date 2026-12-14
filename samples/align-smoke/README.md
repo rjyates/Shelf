@@ -19,7 +19,7 @@ Prefer **Four Lamps** for highlighting across chapter boundaries; **Lamp and Rai
 
 **CI gate:** `Four_Lamps.{epub,mp3}` is the required PR Combine regression
 (`four-lamps-combine` / `scripts/four_lamps_combine_gate.py`) — full CTC prod
-path via `compose.yaml` alone (ghost-story baked into the Shelf image), then
+path via `compose.yaml` alone (in-process Rust MMS CTC emit), then
 `readaloud-verify` asserts (manifest MO, `media:active-class`, `media:duration`,
 SMIL timing, sentence spans). Keep both Lamp and Four Lamps fixtures in-tree;
 do not delete either.
