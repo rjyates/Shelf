@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from ci import notes
 
@@ -11,10 +12,59 @@ from ci import notes
 # (or CUDA defaults). GHA runners cannot exercise WebGPU/CUDA, so these are not
 # smoke-tested the way :latest is — they only differ by SHELF_GPU_VARIANT packages.
 GPU_VARIANTS = ("cuda", "rocm")
+# GHCR sometimes accepts every layer then rejects the final check with "unknown blob".
+# A second push usually succeeds (idempotent; already-landed blobs are skipped).
+PUSH_ATTEMPTS = 5
+PUSH_RETRY_SLEEP_SEC = 5
 
 
 def run(*args):
     subprocess.run(args, check=True)
+
+
+def is_retriable_registry_error(exc):
+    """True for transient GHCR/registry push failures worth retrying."""
+    text = str(exc).lower()
+    if isinstance(exc, subprocess.CalledProcessError):
+        err = (exc.stderr or b"") + (exc.stdout or b"")
+        if isinstance(err, bytes):
+            text = f"{text}\n{err.decode(errors='replace')}".lower()
+        else:
+            text = f"{text}\n{err}".lower()
+    needles = (
+        "unknown blob",
+        "blob upload unknown",
+        "blob upload unknown to registry",
+        "toomanyrequests",
+        "429",
+    )
+    return any(n in text for n in needles)
+
+
+def run_with_registry_retry(*args, attempts=PUSH_ATTEMPTS, sleep_sec=PUSH_RETRY_SLEEP_SEC):
+    """Run a registry write; retry on known transient GHCR errors."""
+    for attempt in range(1, attempts + 1):
+        try:
+            result = subprocess.run(args, check=True, capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            if attempt >= attempts or not is_retriable_registry_error(exc):
+                detail = (exc.stderr or exc.stdout or b"").decode(errors="replace")
+                if detail:
+                    print(detail, end="" if detail.endswith("\n") else "\n", flush=True)
+                raise
+            detail = (exc.stderr or exc.stdout or b"").decode(errors="replace").strip()
+            print(
+                f"registry write failed (attempt {attempt}/{attempts}): "
+                f"{' '.join(args)} — {detail or exc}; retrying in {sleep_sec}s",
+                flush=True,
+            )
+            time.sleep(sleep_sec)
+            continue
+        for stream in (result.stdout, result.stderr):
+            if stream:
+                text = stream.decode(errors="replace")
+                print(text, end="" if text.endswith("\n") else "\n", flush=True)
+        return result
 
 
 def released_platforms(manifest):
@@ -63,7 +113,7 @@ def publish_gpu_variant_images(image, version):
         for tag in tags:
             cmd.extend(["-t", tag])
         cmd.extend(["--push", "."])
-        run(*cmd)
+        run_with_registry_retry(*cmd)
 
 
 def publish(component, plan):
@@ -93,10 +143,10 @@ def publish(component, plan):
             # Each saved image reuses the shelf-tested tag, so retag it before loading the next one.
             run("docker", "load", "--input", tar)
             run("docker", "tag", source, ref)
-            run("docker", "push", ref)
+            run_with_registry_retry("docker", "push", ref)
             refs.append(ref)
         for alias in (version, major_minor(version), "latest"):
-            run("docker", "buildx", "imagetools", "create", "-t", f"{image}:{alias}", *refs)
+            run_with_registry_retry("docker", "buildx", "imagetools", "create", "-t", f"{image}:{alias}", *refs)
         publish_gpu_variant_images(image, version)
         compose = out / "compose.yaml"
         compose.write_text(Path("compose.yaml").read_text().replace("ghcr.io/rjyates/shelf-server:latest", f"{image}:{version}"), encoding="utf-8")
