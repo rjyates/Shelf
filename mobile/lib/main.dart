@@ -19,6 +19,7 @@ import 'epub_store.dart';
 import 'settings_screen.dart';
 import 'session_store.dart';
 import 'sync_outbox.dart';
+import 'sync_status.dart';
 
 void main() => runApp(const ShelfApp());
 
@@ -745,6 +746,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   List<CollectionInfo> _collections = [];
   bool _loading = true;
   bool _offline = false;
+  bool _linkOnline = true;
+  bool _syncing = false;
+  var _pendingOutbox = 0;
   String? _error;
   late DisplayProfile _profile = widget.profile;
   final Set<int> _savedOffline = {};
@@ -773,22 +777,47 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.addObserver(this);
     _refresh();
     _connectivity = Connectivity().onConnectivityChanged.listen((results) {
+      final online = canReachShelfServer(results, widget.api.base);
+      if (mounted) setState(() => _linkOnline = online);
       // Wi-Fi up again is the common Consus/LAN case; flush even if the user
       // never left the library screen.
-      if (connectivityLooksOnline(results)) {
-        unawaited(_flushOutbox().then((_) {
-          if (mounted) unawaited(_refresh());
-        }));
+      if (online) {
+        unawaited(_runSync());
       }
     });
+    unawaited(_probeLinkOnline());
+  }
+
+  Future<void> _probeLinkOnline() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      if (!mounted) return;
+      setState(() => _linkOnline = canReachShelfServer(results, widget.api.base));
+    } catch (_) {}
+  }
+
+  SyncLinkStatus get _syncStatus {
+    if (_syncing) return SyncLinkStatus.syncing;
+    if (!_linkOnline) return SyncLinkStatus.offline;
+    if (_offline) return SyncLinkStatus.unreachable;
+    if (_pendingOutbox > 0) return SyncLinkStatus.pending;
+    return SyncLinkStatus.online;
+  }
+
+  Future<void> _runSync() async {
+    if (_syncing) return;
+    if (mounted) setState(() => _syncing = true);
+    try {
+      await _refresh();
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_flushOutbox().then((_) {
-        if (mounted) unawaited(_refresh());
-      }));
+      unawaited(_runSync());
     }
   }
 
@@ -850,6 +879,14 @@ class _LibraryScreenState extends State<LibraryScreen>
     } catch (_) {
       // Keep remaining queue; next refresh/connectivity event retries.
     }
+    await _refreshPendingCount();
+  }
+
+  Future<void> _refreshPendingCount() async {
+    final outbox = widget.outbox;
+    if (outbox == null) return;
+    final n = await outbox.length;
+    if (mounted) setState(() => _pendingOutbox = n);
   }
 
   BooksQuery? get _activeQuery {
@@ -2397,6 +2434,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         automaticallyImplyLeading: false,
         title: const Text('shelf'),
         actions: [
+          SyncStatusButton(
+            status: _syncStatus,
+            onPressed: _runSync,
+          ),
           IconButton(
             tooltip: 'Apply scope',
             onPressed: _applyScope,
@@ -2421,7 +2462,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       body: RefreshIndicator(
         color: ink,
         backgroundColor: paper,
-        onRefresh: _refresh,
+        onRefresh: _runSync,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
