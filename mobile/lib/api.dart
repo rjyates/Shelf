@@ -1133,6 +1133,15 @@ class ShelfApi {
     await request('books/$bookId/sessions', method: 'POST', body: body);
   }
 
+  /// Evaluates and returns Insights achievements (awards newly earned keys).
+  Future<Map<String, dynamic>> achievements() async {
+    final data = await request('insights/achievements');
+    if (data is! Map<String, dynamic>) {
+      throw ShelfException('Invalid achievements payload.');
+    }
+    return data;
+  }
+
   Future<Map<String, dynamic>> audiobookManifest(int bookId) async {
     final data = await request('audiobooks/$bookId/manifest');
     if (data is! Map<String, dynamic>) {

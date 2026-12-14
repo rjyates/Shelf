@@ -17,6 +17,8 @@ import 'ink_stroke.dart';
 import 'listen_mode.dart';
 import 'listen_sync_prefs.dart';
 import 'media_overlay_cache.dart';
+import 'achievement_toast.dart';
+import 'achievement_watch.dart';
 import 'media_overlay_locator.dart';
 import 'media_overlay_player.dart';
 import 'media_overlay_playlist.dart';
@@ -105,6 +107,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   var _listenVolume = 1.0;
   var _syncOffsetMs = 0;
   ReadingSessionTracker? _readingSession;
+  late final AchievementWatch _achievements = AchievementWatch(widget.api);
 
   /// Last SMIL cue when listen stopped — resume here on the same HTML page.
   int? _moResumeIndex;
@@ -168,6 +171,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       onSessionEnd: (payload) async {
         try {
           await widget.api.postReadingSession(widget.book.id, payload.toJson());
+          await _toastNewAchievements();
         } catch (error) {
           if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
             await widget.outbox!.enqueue(
@@ -179,6 +183,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         }
       },
     )..attach();
+    unawaited(_achievements.warm());
     _showControls.addListener(_onChromeChanged);
     _nativeStrokeSub = _einkRefresh.nativeStrokes.listen((stroke) {
       unawaited(_saveInkStroke(stroke, rebuild: false));
@@ -224,6 +229,16 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     final words = await _einkRefresh.countVisibleWords();
     if (words == null) return;
     session.notePageWords(words);
+  }
+
+  Future<void> _toastNewAchievements() async {
+    try {
+      final fresh = await _achievements.pollNew();
+      if (!mounted || fresh.isEmpty) return;
+      await showAchievementUnlocks(context, fresh);
+    } catch (_) {
+      // Achievements are best-effort while reading.
+    }
   }
 
   void _armIdleTimer() {
