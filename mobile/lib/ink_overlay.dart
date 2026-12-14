@@ -17,6 +17,8 @@ bool inkNativeOwnsPen(EinkRefresh? refresh) =>
 /// When [inkNativeOwnsPen] (`hostLive`): native [InkHostView] owns the live
 /// trail (`surface` or Nomad `ratta_pw`); this overlay paints **committed**
 /// strokes only. Otherwise Flutter Canvas captures stylus via a global route.
+///
+/// [InkDrawTool.select] hit-tests committed strokes (stylus or touch).
 class InkOverlay extends StatefulWidget {
   const InkOverlay({
     super.key,
@@ -25,6 +27,9 @@ class InkOverlay extends StatefulWidget {
     required this.onStrokeComplete,
     this.refresh,
     this.absorbTouch = false,
+    this.drawTool = InkDrawTool.pen,
+    this.selectedAnnotationId,
+    this.onSelectStroke,
   });
 
   final bool enabled;
@@ -32,6 +37,9 @@ class InkOverlay extends StatefulWidget {
   final ValueChanged<InkStroke> onStrokeComplete;
   final EinkRefresh? refresh;
   final bool absorbTouch;
+  final InkDrawTool drawTool;
+  final int? selectedAnnotationId;
+  final ValueChanged<InkStroke?>? onSelectStroke;
 
   @override
   State<InkOverlay> createState() => _InkOverlayState();
@@ -46,6 +54,11 @@ class _InkOverlayState extends State<InkOverlay> {
   double? _prevWidth;
 
   bool get _nativeOwnsPen => inkNativeOwnsPen(widget.refresh);
+
+  bool get _selectMode => widget.drawTool == InkDrawTool.select;
+
+  bool get _flutterOwnsCapture =>
+      widget.enabled && (!_nativeOwnsPen || _selectMode);
 
   bool _isStylus(PointerEvent event) =>
       event.kind == PointerDeviceKind.stylus ||
@@ -72,6 +85,10 @@ class _InkOverlayState extends State<InkOverlay> {
     if (!widget.enabled && _live.isNotEmpty) {
       _live.clear();
     }
+    if (widget.drawTool != oldWidget.drawTool && _live.isNotEmpty) {
+      _live.clear();
+      _pointer = null;
+    }
   }
 
   @override
@@ -82,16 +99,21 @@ class _InkOverlayState extends State<InkOverlay> {
 
   void _onGlobalPointer(PointerEvent event) {
     if (!widget.enabled || !mounted) return;
-    // Accelerated: native consumes + paints live; do not double-handle.
-    if (_nativeOwnsPen) return;
-    if (!_isStylus(event)) {
-      if (!(widget.absorbTouch && _pointer == event.pointer)) return;
-    }
+    if (!_flutterOwnsCapture) return;
+
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final local = box.globalToLocal(event.position);
     final size = box.size;
 
+    if (_selectMode) {
+      _handleSelectPointer(event, local, size);
+      return;
+    }
+
+    if (!_isStylus(event)) {
+      if (!(widget.absorbTouch && _pointer == event.pointer)) return;
+    }
     if (event is PointerDownEvent) {
       if (!_isStylus(event)) return;
       if (!(Offset.zero & size).contains(local)) return;
@@ -105,9 +127,19 @@ class _InkOverlayState extends State<InkOverlay> {
     }
   }
 
+  void _handleSelectPointer(PointerEvent event, Offset local, Size size) {
+    if (event is! PointerUpEvent) return;
+    if (!(Offset.zero & size).contains(local)) return;
+    final nx = (local.dx / size.width).clamp(0.0, 1.0);
+    final ny = (local.dy / size.height).clamp(0.0, 1.0);
+    final hit = hitTestInkStroke(widget.strokes, nx, ny);
+    widget.onSelectStroke?.call(hit);
+  }
+
   void _begin(PointerDownEvent event, Offset local, Size size) {
     _pointer = event.pointer;
-    _tool = event.kind == PointerDeviceKind.invertedStylus
+    final inverted = event.kind == PointerDeviceKind.invertedStylus;
+    _tool = (inverted || widget.drawTool == InkDrawTool.eraser)
         ? 'eraser'
         : 'stylus';
     _speed.reset();
@@ -183,9 +215,11 @@ class _InkOverlayState extends State<InkOverlay> {
       child: CustomPaint(
         painter: _InkPainter(
           strokes: widget.strokes,
-          // Native path owns the live trail on InkHostView.
-          live: _nativeOwnsPen ? const [] : List<InkPoint>.of(_live),
+          live: (!_nativeOwnsPen || _selectMode)
+              ? List<InkPoint>.of(_live)
+              : const [],
           liveTool: _tool,
+          selectedAnnotationId: widget.selectedAnnotationId,
         ),
         size: Size.infinite,
       ),
@@ -198,26 +232,31 @@ class _InkPainter extends CustomPainter {
     required this.strokes,
     required this.live,
     required this.liveTool,
+    this.selectedAnnotationId,
   });
 
   final List<InkStroke> strokes;
   final List<InkPoint> live;
   final String liveTool;
+  final int? selectedAnnotationId;
 
   @override
   void paint(Canvas canvas, Size size) {
     final speed = InkSpeedTracker();
     for (final stroke in strokes) {
       speed.reset();
+      final selected =
+          selectedAnnotationId != null &&
+          stroke.annotationId == selectedAnnotationId;
       _paintStroke(
         canvas,
         size,
-        // Match native live host: linear pressure width, no densify fattening.
         stroke.points,
         stroke.tool,
         stroke.width,
         speed,
         matchNativeLive: true,
+        selected: selected,
       );
     }
     if (live.length >= 2) {
@@ -230,6 +269,7 @@ class _InkPainter extends CustomPainter {
         2,
         speed,
         matchNativeLive: false,
+        selected: false,
       );
     }
   }
@@ -242,10 +282,11 @@ class _InkPainter extends CustomPainter {
     double width,
     InkSpeedTracker speed, {
     required bool matchNativeLive,
+    required bool selected,
   }) {
     final color = tool == 'eraser'
         ? const Color(0xffffffff)
-        : const Color(0xff111111);
+        : (selected ? const Color(0xff2563eb) : const Color(0xff111111));
     final paint = Paint()
       ..color = color
       ..strokeCap = StrokeCap.round
@@ -269,7 +310,7 @@ class _InkPainter extends CustomPainter {
               previousWidth: prevW,
             );
       prevW = w;
-      paint.strokeWidth = w;
+      paint.strokeWidth = selected ? w + 1.5 : w;
       canvas.drawLine(
         Offset(a.x * size.width, a.y * size.height),
         Offset(b.x * size.width, b.y * size.height),
@@ -282,5 +323,6 @@ class _InkPainter extends CustomPainter {
   bool shouldRepaint(covariant _InkPainter oldDelegate) =>
       !identical(strokes, oldDelegate.strokes) ||
       !identical(live, oldDelegate.live) ||
-      liveTool != oldDelegate.liveTool;
+      liveTool != oldDelegate.liveTool ||
+      selectedAnnotationId != oldDelegate.selectedAnnotationId;
 }

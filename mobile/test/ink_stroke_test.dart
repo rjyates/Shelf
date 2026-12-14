@@ -26,6 +26,7 @@ void main() {
     final strokes = inkStrokesFromAnnotations([
       {'style': 'highlight', 'note': 'not ink'},
       {
+        'id': 42,
         'style': 'ink',
         'note': InkStroke(
           points: const [
@@ -37,6 +38,27 @@ void main() {
     ]);
     expect(strokes, hasLength(1));
     expect(strokes.single.points.last.x, 1);
+    expect(strokes.single.annotationId, 42);
+  });
+
+  test('hit-tests nearest pen stroke and skips eraser strokes', () {
+    final pen = InkStroke(
+      points: const [
+        InkPoint(x: 0.1, y: 0.1, pressure: 0.5),
+        InkPoint(x: 0.2, y: 0.1, pressure: 0.5),
+      ],
+      annotationId: 7,
+    );
+    final eraser = InkStroke(
+      points: const [
+        InkPoint(x: 0.15, y: 0.1, pressure: 0.5),
+        InkPoint(x: 0.16, y: 0.1, pressure: 0.5),
+      ],
+      tool: 'eraser',
+      annotationId: 8,
+    );
+    expect(hitTestInkStroke([eraser, pen], 0.15, 0.1)?.annotationId, 7);
+    expect(hitTestInkStroke([pen], 0.9, 0.9), isNull);
   });
 
   test('normalizes local pixels and recognizes stylus kinds', () {

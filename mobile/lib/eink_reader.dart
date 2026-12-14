@@ -79,6 +79,9 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   String? _error;
   var _saving = false;
   var _inkMode = false;
+  var _inkTool = InkDrawTool.pen;
+  int? _selectedInkAnnotationId;
+  final List<int> _inkUndoStack = [];
   DateTime? _openedAt;
   StreamSubscription<Locator>? _locatorSub;
   StreamSubscription<InkStroke>? _nativeStrokeSub;
@@ -646,7 +649,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
 
   Future<void> _saveInkStroke(InkStroke stroke, {bool rebuild = true}) async {
     final locator = _currentLocator;
-    final anchored = InkStroke(
+    var anchored = InkStroke(
       points: stroke.points,
       color: stroke.color,
       width: stroke.width,
@@ -675,7 +678,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       _inkStrokes = [..._inkStrokes, anchored];
     }
     try {
-      await widget.api.createAnnotation(
+      final created = await widget.api.createAnnotation(
         widget.book.id,
         cfi: anchored.cfi,
         text: '[ink]',
@@ -685,13 +688,38 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
         chapterTitle: locator?.title,
       );
       if (!mounted) return;
-      final annotations = await widget.api.listAnnotations(widget.book.id);
-      if (!mounted) return;
-      // Refresh mark metadata only; preserve local stroke geometry.
-      if (rebuild) {
-        setState(() => _annotations = annotations);
+      final id = created['id'];
+      if (id is num) {
+        final annId = id.toInt();
+        anchored = InkStroke(
+          points: anchored.points,
+          color: anchored.color,
+          width: anchored.width,
+          tool: anchored.tool,
+          cfi: anchored.cfi,
+          percentage: anchored.percentage,
+          annotationId: annId,
+        );
+        _inkUndoStack.add(annId);
+        final next = [..._inkStrokes];
+        if (next.isNotEmpty) next[next.length - 1] = anchored;
+        if (rebuild) {
+          setState(() {
+            _inkStrokes = next;
+            _annotations = [..._annotations, created];
+          });
+        } else {
+          _inkStrokes = next;
+          _annotations = [..._annotations, created];
+        }
       } else {
-        _annotations = annotations;
+        final annotations = await widget.api.listAnnotations(widget.book.id);
+        if (!mounted) return;
+        if (rebuild) {
+          setState(() => _annotations = annotations);
+        } else {
+          _annotations = annotations;
+        }
       }
     } catch (error) {
       if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
@@ -1471,6 +1499,8 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
                     key: _inkLayerKey,
                     enabled: _inkMode,
                     refresh: _einkRefresh,
+                    drawTool: _inkTool,
+                    selectedAnnotationId: _selectedInkAnnotationId,
                     strokes: inkStrokesForPage(
                       _inkStrokes,
                       _currentLocator == null
@@ -1483,6 +1513,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
                     ),
                     onStrokeComplete: (stroke) =>
                         unawaited(_saveInkStroke(stroke)),
+                    onSelectStroke: _onInkStrokeSelected,
                   ),
                   if (chrome)
                     Positioned(
@@ -1525,6 +1556,60 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
                                     color: ink,
                                   ),
                                 ),
+                                if (_inkMode) ...[
+                                  IconButton(
+                                    tooltip: 'Pen',
+                                    onPressed: () =>
+                                        unawaited(_setInkTool(InkDrawTool.pen)),
+                                    icon: Icon(
+                                      Icons.edit,
+                                      color: _inkTool == InkDrawTool.pen
+                                          ? const Color(0xff2563eb)
+                                          : ink,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Eraser',
+                                    onPressed: () => unawaited(
+                                      _setInkTool(InkDrawTool.eraser),
+                                    ),
+                                    icon: Icon(
+                                      Icons.auto_fix_off,
+                                      color: _inkTool == InkDrawTool.eraser
+                                          ? const Color(0xff2563eb)
+                                          : ink,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Select ink',
+                                    onPressed: () => unawaited(
+                                      _setInkTool(InkDrawTool.select),
+                                    ),
+                                    icon: Icon(
+                                      Icons.near_me_outlined,
+                                      color: _inkTool == InkDrawTool.select
+                                          ? const Color(0xff2563eb)
+                                          : ink,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Undo last stroke',
+                                    onPressed: _inkUndoStack.isEmpty
+                                        ? null
+                                        : () => unawaited(_undoLastInkStroke()),
+                                    icon: const Icon(Icons.undo, color: ink),
+                                  ),
+                                  if (_selectedInkAnnotationId != null)
+                                    IconButton(
+                                      tooltip: 'Delete selected ink',
+                                      onPressed: () =>
+                                          unawaited(_deleteSelectedInk()),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        color: ink,
+                                      ),
+                                    ),
+                                ],
                                 if (widget.book.isCbz)
                                   IconButton(
                                     tooltip: 'Comic view',
@@ -1775,6 +1860,67 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     return 'Exit ink mode';
   }
 
+  Future<void> _setInkTool(InkDrawTool tool) async {
+    if (!_inkMode || _inkTool == tool) return;
+    setState(() {
+      _inkTool = tool;
+      if (tool != InkDrawTool.select) {
+        _selectedInkAnnotationId = null;
+      }
+    });
+    await _einkRefresh.setInkTool(tool.name);
+  }
+
+  void _onInkStrokeSelected(InkStroke? stroke) {
+    if (!_inkMode || _inkTool != InkDrawTool.select) return;
+    setState(() => _selectedInkAnnotationId = stroke?.annotationId);
+  }
+
+  Future<void> _removeInkAnnotation(int annotationId) async {
+    try {
+      await widget.api.deleteAnnotation(widget.book.id, annotationId);
+    } catch (error) {
+      if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
+        await widget.outbox!.enqueue(
+          method: 'DELETE',
+          path: 'books/${widget.book.id}/annotations/$annotationId',
+        );
+      } else if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+        return;
+      }
+    }
+    if (!mounted) return;
+    _inkUndoStack.removeWhere((id) => id == annotationId);
+    setState(() {
+      _inkStrokes = [
+        for (final s in _inkStrokes)
+          if (s.annotationId != annotationId) s,
+      ];
+      _annotations = [
+        for (final a in _annotations)
+          if ((a['id'] as num?)?.toInt() != annotationId) a,
+      ];
+      if (_selectedInkAnnotationId == annotationId) {
+        _selectedInkAnnotationId = null;
+      }
+    });
+    // Drop native bmp ghosts; Flutter overlay repaints the remaining strokes.
+    await _einkRefresh.clearInkLayer();
+  }
+
+  Future<void> _undoLastInkStroke() async {
+    if (_inkUndoStack.isEmpty) return;
+    await _removeInkAnnotation(_inkUndoStack.last);
+  }
+
+  Future<void> _deleteSelectedInk() async {
+    final id = _selectedInkAnnotationId;
+    if (id == null) return;
+    await _removeInkAnnotation(id);
+  }
+
   Future<void> _toggleInkMode() async {
     final next = !_inkMode;
     if (next) {
@@ -1795,11 +1941,20 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
       await _einkRefresh.beginInk(content: content);
       if (!mounted) return;
       // Enter ink mode even when native attach fails — Flutter canvas fallback.
-      setState(() => _inkMode = true);
+      setState(() {
+        _inkMode = true;
+        _inkTool = InkDrawTool.pen;
+        _selectedInkAnnotationId = null;
+      });
+      await _einkRefresh.setInkTool(InkDrawTool.pen.name);
       return;
     }
     // Paint committed strokes onto Flutter first, then tear down the host.
-    setState(() => _inkMode = false);
+    setState(() {
+      _inkMode = false;
+      _inkTool = InkDrawTool.pen;
+      _selectedInkAnnotationId = null;
+    });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     await _einkRefresh.endInk();

@@ -1,4 +1,8 @@
 import 'dart:convert';
+import 'dart:math' as math;
+
+/// Active ink chrome tool while ink mode is on.
+enum InkDrawTool { pen, eraser, select }
 
 /// One sample along a freehand stroke (normalized 0–1 page coords).
 class InkPoint {
@@ -59,16 +63,20 @@ class InkStroke {
     this.tool = 'stylus',
     this.cfi,
     this.percentage,
+    this.annotationId,
   });
 
   final List<InkPoint> points;
   final String color;
   final double width;
 
-  /// `stylus` or `eraser` (inverted stylus).
+  /// `stylus` or `eraser` (inverted stylus / UI eraser).
   final String tool;
   final String? cfi;
   final double? percentage;
+
+  /// Server annotation id when loaded or after create (not in note JSON).
+  final int? annotationId;
 
   bool get isEmpty => points.length < 2;
 
@@ -144,7 +152,19 @@ List<InkStroke> inkStrokesFromAnnotations(Iterable<Map<String, dynamic>> rows) {
   for (final row in rows) {
     if (row['style'] != 'ink') continue;
     final stroke = InkStroke.decode(row['note'] as String?);
-    if (stroke != null) out.add(stroke);
+    if (stroke == null) continue;
+    final id = row['id'];
+    out.add(
+      InkStroke(
+        points: stroke.points,
+        color: stroke.color,
+        width: stroke.width,
+        tool: stroke.tool,
+        cfi: stroke.cfi,
+        percentage: stroke.percentage,
+        annotationId: id is num ? id.toInt() : null,
+      ),
+    );
   }
   return out;
 }
@@ -168,3 +188,57 @@ List<InkStroke> inkStrokesForPage(List<InkStroke> strokes, String? pageCfi) {
 
 bool isStylusPointerKind(String kindName) =>
     kindName == 'stylus' || kindName == 'invertedStylus';
+
+/// Distance from [x],[y] (0–1) to the nearest polyline segment.
+double inkStrokeDistance(InkStroke stroke, double x, double y) {
+  if (stroke.points.length < 2) return double.infinity;
+  var best = double.infinity;
+  for (var i = 1; i < stroke.points.length; i++) {
+    final a = stroke.points[i - 1];
+    final b = stroke.points[i];
+    best = math.min(best, _pointToSegmentDistance(x, y, a.x, a.y, b.x, b.y));
+  }
+  return best;
+}
+
+/// Nearest stroke within [threshold] (normalized page units), or null.
+InkStroke? hitTestInkStroke(
+  Iterable<InkStroke> strokes,
+  double x,
+  double y, {
+  double threshold = 0.03,
+}) {
+  InkStroke? best;
+  var bestDist = threshold;
+  for (final stroke in strokes) {
+    if (stroke.tool == 'eraser') continue;
+    final d = inkStrokeDistance(stroke, x, y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = stroke;
+    }
+  }
+  return best;
+}
+
+double _pointToSegmentDistance(
+  double px,
+  double py,
+  double x1,
+  double y1,
+  double x2,
+  double y2,
+) {
+  final dx = x2 - x1;
+  final dy = y2 - y1;
+  if (dx == 0 && dy == 0) {
+    return math.sqrt((px - x1) * (px - x1) + (py - y1) * (py - y1));
+  }
+  final t = (((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)).clamp(
+    0.0,
+    1.0,
+  );
+  final qx = x1 + t * dx;
+  final qy = y1 + t * dy;
+  return math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
+}

@@ -125,6 +125,14 @@ class EinkRefresh {
     } catch (_) {}
   }
 
+  /// `pen` | `eraser` | `select` — select pauses native capture so Flutter can hit-test.
+  Future<void> setInkTool(String tool) async {
+    if (_backend == 'noop') return;
+    try {
+      await _channel.invokeMethod<void>('setInkTool', tool);
+    } catch (_) {}
+  }
+
   Future<void> endInk() async {
     hostLive = false;
     if (_backend == 'noop') return;
