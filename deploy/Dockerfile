@@ -6,8 +6,8 @@
 #   SHELF_GPU_VARIANT=cuda → ...:cuda  (NVIDIA ORT EP; pass nvidia devices)
 #   SHELF_GPU_VARIANT=rocm → ...:rocm  (AMD WebGPU/Mesa; pass /dev/dri + /dev/kfd)
 # :rocm means AMD GPU via WebGPU + Mesa Vulkan, matching Storyteller's AMD compose devices.
-# :cuda/:rocm pull mesa-vulkan-drivers from bookworm-backports (Mesa ≥25) so RDNA3.5
-# iGPUs (gfx1150/1151/1152 — 860M/880M/890M) work; bookworm main Mesa 22.3 cannot.
+# Build+runtime are Debian trixie so ort's aarch64 static libs (GCC 14 libstdc++ / GLIBC 2.38+)
+# link and run without mixing bookworm/trixie ABIs. Mesa on trixie covers RDNA3.5 iGPUs.
 ARG SHELF_GPU_VARIANT=cpu
 
 FROM node:24-bookworm AS reader
@@ -17,19 +17,11 @@ RUN npm ci
 COPY web/orbit-reader/ ./
 RUN npm run build
 
-FROM rust:1.99.1-bookworm AS build
+FROM rust:1.99.1-trixie AS build
 WORKDIR /src
-# ort aarch64 static libs need GCC 14 libstdc++ symbols (_M_replace_cold, __cxa_call_terminate).
-# Prefer -static-libstdc++; runtime still installs trixie libstdc++6 for residual DT_NEEDED.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
-    && printf 'deb http://deb.debian.org/debian trixie main\n' \
-         >/etc/apt/sources.list.d/trixie.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends -t trixie libstdc++-14-dev \
-    && rm -f /etc/apt/sources.list.d/trixie.list \
     && rm -rf /var/lib/apt/lists/*
-ENV RUSTFLAGS="-C link-arg=-static-libstdc++"
 COPY server/Cargo.toml server/Cargo.lock server/
 # Dependency crates stay cached when only the application sources change.
 RUN mkdir server/src \
@@ -44,27 +36,17 @@ ENV SHELF_VERSION=${VERSION}
 RUN find server/src server/schema.sql web -type f -exec touch {} + \
     && cargo build --manifest-path server/Cargo.toml --locked --release
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 ARG SHELF_GPU_VARIANT=cpu
 LABEL org.opencontainers.image.source="https://github.com/rjyates/Shelf"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 LABEL org.opencontainers.image.title="shelf-server"
 LABEL shelf.gpu.variant="${SHELF_GPU_VARIANT}"
 
-# ORT-linked binary needs GCC 14 GLIBCXX/CXXABI (build uses trixie libstdc++-14);
-# -static-libstdc++ still leaves a dynamic libstdc++.so.6 requirement on arm64.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg util-linux \
-    && printf 'deb http://deb.debian.org/debian trixie main\n' \
-         >/etc/apt/sources.list.d/trixie.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends -t trixie libstdc++6 \
-    && rm -f /etc/apt/sources.list.d/trixie.list \
     && case "${SHELF_GPU_VARIANT}" in \
          cuda|rocm) \
-           printf 'deb http://deb.debian.org/debian bookworm-backports main\n' \
-             >/etc/apt/sources.list.d/backports.list \
-           && apt-get update \
-           && apt-get install -y --no-install-recommends -t bookworm-backports \
+           apt-get install -y --no-install-recommends \
                 libvulkan1 mesa-vulkan-drivers vulkan-tools ;; \
        esac \
     && rm -rf /var/lib/apt/lists/* \
