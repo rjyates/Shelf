@@ -27,6 +27,9 @@ String syncStatusTooltip(SyncLinkStatus status) => switch (status) {
 };
 
 /// Shelf mark + status cue beside the filter control; tap starts a sync.
+///
+/// Uses the transparent-bg foreground mark so tinting does not fill a black
+/// square (full `app_icon.png` is opaque black + white).
 class SyncStatusButton extends StatelessWidget {
   const SyncStatusButton({
     super.key,
@@ -61,7 +64,7 @@ class SyncStatusButton extends StatelessWidget {
             ColorFiltered(
               colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
               child: Image.asset(
-                'assets/icon/app_icon.png',
+                'assets/icon/app_icon_foreground.png',
                 width: 24,
                 height: 24,
                 filterQuality: FilterQuality.medium,

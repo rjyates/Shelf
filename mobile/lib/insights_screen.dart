@@ -668,7 +668,7 @@ class _ShelfFigures extends StatelessWidget {
       return Text('—', style: Theme.of(context).textTheme.bodyMedium);
     }
     final avg = (stats!['average_progress'] as num?)?.toDouble() ?? 0;
-    final pct = (avg * 100).round();
+    final pct = progressPercent(avg);
     return Column(
       children: [
         _figure(context, 'Books on your shelf', '${stats!['books'] ?? 0}'),

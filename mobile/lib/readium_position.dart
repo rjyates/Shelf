@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_readium/flutter_readium.dart';
 
+import 'api.dart';
+
 /// Page-based formats that share Shelf `*page(N)` tokens with the web readers.
 enum ShelfPagedFormat { pdf, cbz }
 
@@ -256,7 +258,7 @@ String readerProgressLabel({
           pageCount: pageCount,
           publication: publication,
         );
-  final pct = '${(percentage * 100).round()}%';
+  final pct = '${progressPercent(percentage)}%';
   final chapter = chapterTitleForLocator(locator, publication: publication);
   String core = pct;
   if (paged != null) {

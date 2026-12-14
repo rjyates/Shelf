@@ -3202,7 +3202,7 @@ class _BookTile extends StatelessWidget {
             : null,
     };
     final progressLabel = formatLabel != null
-        ? '${(book.percentage * 100).round()}% ${book.isAudio ? 'played' : 'read'} · $formatLabel'
+        ? '${progressPercent(book.percentage)}% ${book.isAudio ? 'played' : 'read'} · $formatLabel'
         : '${book.pagesRead} / ${book.totalPages} pages';
     final action = opening
         ? 'Opening…'
@@ -3265,7 +3265,7 @@ class _BookTile extends StatelessWidget {
         const SizedBox(height: 14),
         Semantics(
           label: book.isImported
-              ? '${book.title}: ${(book.percentage * 100).round()}% read'
+              ? '${book.title}: ${progressPercent(book.percentage)}% read'
               : '${book.title}: ${book.pagesRead} of ${book.totalPages} pages',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

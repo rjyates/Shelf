@@ -1462,7 +1462,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
             pageCount: _pageCount,
             publication: _publication,
           );
-    return '${(percentage * 100).round()}%';
+    return '${progressPercent(percentage)}%';
   }
 
   @override
