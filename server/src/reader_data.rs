@@ -378,7 +378,14 @@ pub(super) async fn create_annotation(
     let text = body.text.unwrap_or_default();
     let color = body.color.unwrap_or_else(|| "#FACC15".into());
     let style = body.style.unwrap_or_else(|| "highlight".into());
-    if text.len() > 16_384 || color.len() > 64 || style.len() > 64 {
+    if text.len() > 16_384
+        || color.len() > 64
+        || style.len() > 64
+        || body
+            .note
+            .as_ref()
+            .is_some_and(|note| note.len() > 256 * 1024)
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid annotation."));
     }
     if body
@@ -449,6 +456,9 @@ pub(super) async fn patch_annotation(
                 .optional()?
                 .ok_or(ApiError(StatusCode::NOT_FOUND, "Annotation not found."))?;
             if let Some(next) = body.note {
+                if next.as_ref().is_some_and(|value| value.len() > 256 * 1024) {
+                    return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid annotation."));
+                }
                 note = next;
             }
             if let Some(next) = body.color {

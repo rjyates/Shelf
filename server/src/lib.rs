@@ -996,11 +996,15 @@ pub fn app(database: PathBuf) -> rusqlite::Result<Router> {
         )
         .route(
             "/api/v1/books/{id}/annotations",
-            get(reader_data::list_annotations).post(reader_data::create_annotation),
+            get(reader_data::list_annotations)
+                .post(reader_data::create_annotation)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
         )
         .route(
             "/api/v1/books/{id}/annotations/{annotation_id}",
-            patch(reader_data::patch_annotation).delete(reader_data::delete_annotation),
+            patch(reader_data::patch_annotation)
+                .delete(reader_data::delete_annotation)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
         )
         .route(
             "/api/v1/books/{id}/dictionary-lookups",

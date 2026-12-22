@@ -12,7 +12,9 @@ import 'achievement_watch.dart';
 import 'api.dart';
 import 'audiobook_handler.dart';
 import 'cover_cache.dart';
+import 'coalesced_save.dart';
 import 'reading_session.dart';
+import 'sync_outbox.dart';
 
 const _paper = Color(0xffffffff);
 const _ink = Color(0xff111111);
@@ -28,6 +30,7 @@ class AudiobookScreen extends StatefulWidget {
     this.localTracksDir,
     this.covers,
     this.achievements,
+    this.outbox,
   });
 
   final ShelfApi api;
@@ -43,6 +46,7 @@ class AudiobookScreen extends StatefulWidget {
   final CoverCache? covers;
 
   final AchievementPresenter? achievements;
+  final SyncOutbox? outbox;
 
   @override
   State<AudiobookScreen> createState() => _AudiobookScreenState();
@@ -53,7 +57,7 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<void>? _completeSub;
   var _ready = false;
-  var _saving = false;
+  final _playbackSave = CoalescedSave<_PlaybackPlace>();
   var _rate = 1.0;
   var _assetIndex = 0;
   var _chapterIndex = 0;
@@ -96,7 +100,15 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
         try {
           await widget.api.postReadingSession(widget.book.id, payload.toJson());
           if (mounted) await _achievements.check(context);
-        } catch (_) {}
+        } catch (error) {
+          if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
+            await widget.outbox!.enqueue(
+              method: 'POST',
+              path: 'books/${widget.book.id}/sessions',
+              body: payload.toJson(),
+            );
+          }
+        }
       },
     )..attach();
     if (widget.achievements == null) unawaited(_achievements.warm());
@@ -427,10 +439,7 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
 
   Future<void> _persist({bool throttle = false}) async {
     final handler = _handler;
-    if (handler == null ||
-        _saving ||
-        _manifestRevision.isEmpty ||
-        _assets.isEmpty) {
+    if (handler == null || _manifestRevision.isEmpty || _assets.isEmpty) {
       return;
     }
     if (throttle) {
@@ -440,25 +449,45 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
         return;
       }
     }
-    _saving = true;
     _lastSave = DateTime.now();
+    final ms = handler.player.position.inMilliseconds.clamp(0, 1 << 31);
+    final assetId = _assets[_assetIndex]['assetId'] as String;
+    await _playbackSave.submit(_PlaybackPlace(assetId, ms), _savePlayback);
+  }
+
+  Future<void> _savePlayback(_PlaybackPlace place) async {
     _readingSession?.onActivity();
     try {
-      final assetId = _assets[_assetIndex]['assetId'] as String;
-      final ms = handler.player.position.inMilliseconds.clamp(0, 1 << 31);
       final state = await widget.api.saveAudiobookPlaybackState(
         widget.book.id,
-        assetId: assetId,
-        positionMs: ms,
+        assetId: place.assetId,
+        positionMs: place.positionMs,
         baseRevision: _playbackRevision,
         manifestRevision: _manifestRevision,
       );
       _playbackRevision =
           (state['revision'] as num?)?.toInt() ?? _playbackRevision;
-    } catch (_) {
-      // Offline / conflict — next tick retries.
-    } finally {
-      _saving = false;
+      await widget.outbox?.drop(
+        'PUT',
+        'audiobooks/${widget.book.id}/playback-state',
+      );
+    } catch (error) {
+      final conflict = error is ShelfException && error.statusCode == 409;
+      if ((ShelfApi.isQueueFailure(error) || conflict) &&
+          widget.outbox != null) {
+        await widget.outbox!.enqueue(
+          method: 'PUT',
+          path: 'audiobooks/${widget.book.id}/playback-state',
+          body: {
+            'assetId': place.assetId,
+            'positionMs': place.positionMs,
+            'capturedAt': DateTime.now().toUtc().toIso8601String(),
+            'operationId': DateTime.now().microsecondsSinceEpoch.toString(),
+            'baseRevision': _playbackRevision,
+            'manifestRevision': _manifestRevision,
+          },
+        );
+      }
     }
   }
 
@@ -964,4 +993,10 @@ class _AudiobookScreenState extends State<AudiobookScreen> {
             ),
     );
   }
+}
+
+class _PlaybackPlace {
+  const _PlaybackPlace(this.assetId, this.positionMs);
+  final String assetId;
+  final int positionMs;
 }
