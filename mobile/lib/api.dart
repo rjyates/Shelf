@@ -672,7 +672,21 @@ class ShelfApi {
       );
     }
     final text = await utf8.decoder.bind(response).join();
-    final dynamic data = text.isEmpty ? null : jsonDecode(text);
+    dynamic data;
+    if (text.isNotEmpty) {
+      try {
+        data = jsonDecode(text);
+      } on FormatException {
+        // Axum body-limit rejections are plain text. Keep the HTTP status.
+        if (response.statusCode >= 400) {
+          throw ShelfException(
+            'Request failed.',
+            statusCode: response.statusCode,
+          );
+        }
+        rethrow;
+      }
+    }
     if (response.statusCode >= 400) {
       throw ShelfException(
         data is Map
@@ -1231,22 +1245,34 @@ class ShelfApi {
     required int baseRevision,
     required String manifestRevision,
   }) async {
-    final data = await request(
-      'audiobooks/$bookId/playback-state',
-      method: 'PUT',
-      body: {
-        'assetId': assetId,
-        'positionMs': positionMs,
-        'capturedAt': DateTime.now().toUtc().toIso8601String(),
-        'operationId': DateTime.now().microsecondsSinceEpoch.toString(),
-        'baseRevision': baseRevision,
-        'manifestRevision': manifestRevision,
-      },
-    );
-    if (data is! Map<String, dynamic>) {
-      throw ShelfException('Invalid audiobook playback state.');
+    Future<Map<String, dynamic>> put(int revision) async {
+      final data = await request(
+        'audiobooks/$bookId/playback-state',
+        method: 'PUT',
+        body: {
+          'assetId': assetId,
+          'positionMs': positionMs,
+          'capturedAt': DateTime.now().toUtc().toIso8601String(),
+          'operationId': DateTime.now().microsecondsSinceEpoch.toString(),
+          'baseRevision': revision,
+          'manifestRevision': manifestRevision,
+        },
+      );
+      if (data is! Map<String, dynamic>) {
+        throw ShelfException('Invalid audiobook playback state.');
+      }
+      return data;
     }
-    return data;
+
+    try {
+      return await put(baseRevision);
+    } on ShelfException catch (error) {
+      if (error.statusCode != 409) rethrow;
+      final current = await audiobookPlaybackState(bookId);
+      final revision = (current?['revision'] as num?)?.toInt();
+      if (revision == null) rethrow;
+      return await put(revision);
+    }
   }
 
   Future<List<Map<String, dynamic>>> listBookmarks(int bookId) async {
@@ -1592,10 +1618,12 @@ class ShelfApi {
     }
   }
 
-  /// Transport failures and HTTP 5xx are worth queuing for later sync.
+  /// Transport failures, HTTP 5xx, and payload-too-large are worth queuing.
+  /// 413 stays queued until the server accepts the oversized write.
   static bool isQueueFailure(Object error) =>
       error is ShelfException &&
       (error.message.contains('Could not reach your server') ||
+          error.statusCode == 413 ||
           (error.statusCode != null && error.statusCode! >= 500));
 
   Future<void> logout() async {

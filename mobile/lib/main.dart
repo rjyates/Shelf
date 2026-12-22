@@ -883,7 +883,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (outbox == null) return;
     try {
       await outbox.flush((method, path, body) async {
-        await widget.api.request(path, method: method, body: body);
+        await flushShelfWrite(widget.api, method, path, body);
       });
     } catch (_) {
       // Keep remaining queue; next refresh/connectivity event retries.
@@ -1010,6 +1010,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       });
     }
     try {
+      final staleOutbox = widget.outbox;
+      if (staleOutbox != null) {
+        try {
+          final shelf = await widget.api.books(null);
+          await staleOutbox.dropStaleLocations(shelf, const {});
+        } catch (_) {
+          // Catalogue lookup is only used to drop stale rewinds.
+        }
+      }
       await _flushOutbox();
       var books = await widget.api.books(_activeQuery);
       // Works fold audio/readaloud; soft-fail so older servers still list books.
@@ -2193,6 +2202,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             localTracksDir: tracksDir,
             covers: CoverCache(epubs.root),
             achievements: _achievements,
+            outbox: widget.outbox,
           ),
         ),
       );

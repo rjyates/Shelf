@@ -1157,7 +1157,7 @@
         }
       },
       "post": {
-        "description": "Create an annotation. EPUB rows use cfi; PDF reader highlights send pdf {page,rect,rects} (EmbedPDF page coordinates) which Shelf stores and returns for sync.",
+        "description": "Create an annotation. EPUB rows use cfi; PDF reader highlights send pdf {page,rect,rects} (EmbedPDF page coordinates) which Shelf stores and returns for sync. Ink notes may be up to 256 KiB; the annotation routes accept a 512 KiB JSON body.",
         "parameters": [
           {
             "in": "path",

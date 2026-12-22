@@ -5003,3 +5003,73 @@ async fn opds_basic_auth_catalog_and_download() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn ink_annotation_note_larger_than_default_body_limit_persists() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("ink-note.db");
+    let app = shelf_server::app(path).unwrap();
+    let credentials = json!({"username":"reader","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let book_id = call(
+        &app,
+        "POST",
+        "/api/v1/books",
+        json!({"title":"Ink","author":"Shelf","total_pages":10}),
+        Some(&token),
+    )
+    .await
+    .1["id"]
+        .as_i64()
+        .unwrap();
+    let note = "n".repeat(20_000);
+    let (status, created) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/books/{book_id}/annotations"),
+        json!({
+            "cfi":"epubcfi(/6/2!/4)",
+            "text":"[ink]",
+            "color":"#111111",
+            "style":"ink",
+            "note": note,
+        }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["note"].as_str().unwrap().len(), 20_000);
+    let annotation_id = created["id"].as_i64().unwrap();
+    let patched = "p".repeat(24_000);
+    let (status, updated) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/books/{book_id}/annotations/{annotation_id}"),
+        json!({"note": patched}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["note"].as_str().unwrap().len(), 24_000);
+    let (status, rejected) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/books/{book_id}/annotations"),
+        json!({
+            "cfi":"epubcfi(/6/2!/4)",
+            "text":"[ink]",
+            "color":"#111111",
+            "style":"ink",
+            "note": "n".repeat(256 * 1024 + 1),
+        }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+}

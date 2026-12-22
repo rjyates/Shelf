@@ -25,6 +25,7 @@ import 'readium_position.dart';
 import 'screensaver_prefs.dart';
 import 'server_tts_player.dart';
 import 'reading_session.dart';
+import 'coalesced_save.dart';
 import 'sync_outbox.dart';
 
 final List<ReaderFontFamily> _libronFontFamilies = [
@@ -80,7 +81,7 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   /// Readium center-tap toggles this; chrome overlays so fit-to-page keeps full viewport.
   final ValueNotifier<bool> _showControls = ValueNotifier(true);
   String? _error;
-  var _saving = false;
+  final _locationSave = CoalescedSave<Locator>();
   var _inkMode = false;
   var _inkTool = InkDrawTool.pen;
   int? _selectedInkAnnotationId;
@@ -291,8 +292,14 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     final outbox = widget.outbox;
     if (outbox != null) {
       try {
+        final shelf = await widget.api.books(null);
+        await outbox.dropStaleLocations(shelf, const {});
+      } catch (_) {
+        // Catalogue lookup is only used to drop stale rewinds.
+      }
+      try {
         await outbox.flush((method, path, body) async {
-          await widget.api.request(path, method: method, body: body);
+          await flushShelfWrite(widget.api, method, path, body);
         });
       } catch (_) {
         // Keep remaining queue; next refresh/connectivity event retries.
@@ -571,7 +578,6 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
   }
 
   Future<void> _persist(Locator locator) async {
-    if (_saving) return;
     // Paged formats without a page number must not overwrite a real *page(N).
     final paged = _pagedFormat;
     if (paged != null &&
@@ -594,7 +600,16 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     )) {
       return;
     }
-    _saving = true;
+    await _locationSave.submit(locator, _saveLocation);
+  }
+
+  Future<void> _saveLocation(Locator locator) async {
+    final percentage = shelfPercentageFromLocator(
+      locator,
+      paged: _pagedFormat,
+      pageCount: _pageCount,
+      publication: _publication,
+    );
     final position = shelfPositionFromLocator(
       locator,
       paged: _pagedFormat,
@@ -603,6 +618,11 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
     _readingSession?.onActivity();
     try {
       await widget.api.saveLocation(widget.book.id, position, percentage);
+      final outbox = widget.outbox;
+      if (outbox != null) {
+        await outbox.drop('POST', 'books/${widget.book.id}/location');
+        await outbox.recordLocationSave(widget.book.id, DateTime.now().toUtc());
+      }
     } catch (error) {
       if (ShelfApi.isQueueFailure(error) && widget.outbox != null) {
         await widget.outbox!.enqueue(
@@ -615,8 +635,6 @@ class _EinkReaderScreenState extends State<EinkReaderScreen> {
           },
         );
       }
-    } finally {
-      _saving = false;
     }
   }
 
