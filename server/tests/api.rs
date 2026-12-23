@@ -2978,6 +2978,147 @@ async fn audiobook_manifest_playback_and_zip_tracks() {
 }
 
 #[tokio::test]
+async fn single_file_playback_updates_catalogue_listen_percentage() {
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("listen-pct.db");
+    let app = shelf_server::app(db_path.clone()).unwrap();
+    let credentials = json!({"username":"listener","password":"test-password-long-enough"});
+    call(&app, "POST", "/api/v1/setup", credentials.clone(), None).await;
+    let token = call(&app, "POST", "/api/v1/login", credentials, None)
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, book) = upload_named(&app, sample_m4b(), Some(&token), Some("Guide.m4b")).await;
+    assert_eq!(status, StatusCode::CREATED, "{book}");
+    let book_id = book["id"].as_i64().unwrap();
+
+    // Fake M4B bytes have no probeable duration; seed chapter end so listen %
+    // can be computed the same way a real single-file M4B already stores it.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute(
+        "UPDATE epub_files SET chapter_markers=? WHERE book_id=?",
+        rusqlite::params![
+            r#"[{"id":"ch-0","title":"One","startMs":0,"endMs":10000}]"#,
+            book_id
+        ],
+    )
+    .unwrap();
+    drop(db);
+
+    let (status, manifest) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{book_id}/manifest"),
+        Value::Null,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{manifest}");
+    assert_eq!(manifest["totalDurationMs"], 10000);
+    let revision = manifest["revision"].as_str().unwrap().to_owned();
+
+    let (status, state) = call(
+        &app,
+        "PUT",
+        &format!("/api/v1/audiobooks/{book_id}/playback-state"),
+        json!({
+            "assetId": "0",
+            "positionMs": 5400,
+            "capturedAt": "2026-01-01T00:00:00Z",
+            "operationId": "op-listen-pct",
+            "baseRevision": 0,
+            "manifestRevision": revision,
+        }),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(state["positionMs"], 5400);
+    let played = state["percentage"].as_f64().unwrap();
+    assert!(
+        (played - 0.54).abs() < 0.001,
+        "playback percentage should be elapsed/duration, got {played}"
+    );
+
+    let (status, stored) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{book_id}/playback-state"),
+        Value::Null,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let stored_pct = stored["percentage"].as_f64().unwrap();
+    assert!(
+        (stored_pct - 0.54).abs() < 0.001,
+        "stored playback percentage should match listen progress, got {stored_pct}"
+    );
+
+    let catalogue = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    let row = catalogue
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == book_id)
+        .unwrap();
+    assert_eq!(row["position"], "audioms(5400)");
+    let listed = row["percentage"].as_f64().unwrap();
+    assert!(
+        (listed - 0.54).abs() < 0.001,
+        "catalogue percentage should match listen progress, got {listed}"
+    );
+
+    // Existing rows written with the old track-index formula stay at 0 until repaired.
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute(
+        "UPDATE epub_files SET percentage=0 WHERE book_id=?",
+        [book_id],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE audiobook_playback SET percentage=0 WHERE book_id=?",
+        [book_id],
+    )
+    .unwrap();
+    drop(db);
+    let catalogue = call(&app, "GET", "/api/v1/books", Value::Null, Some(&token))
+        .await
+        .1;
+    let row = catalogue
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == book_id)
+        .unwrap();
+    let repaired = row["percentage"].as_f64().unwrap();
+    assert!(
+        (repaired - 0.54).abs() < 0.001,
+        "catalogue GET should repair a stale 0% listen row, got {repaired}"
+    );
+
+    let (status, stored) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/audiobooks/{book_id}/playback-state"),
+        Value::Null,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let repaired_play = stored["percentage"].as_f64().unwrap();
+    assert!(
+        (repaired_play - 0.54).abs() < 0.001,
+        "catalogue GET should also repair stored playback percentage, got {repaired_play}"
+    );
+}
+
+#[tokio::test]
 async fn aax_import_converts_to_m4b_keeping_source() {
     let temp = tempfile::tempdir().unwrap();
     let bin = temp.path().join("bin");
