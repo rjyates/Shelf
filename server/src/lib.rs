@@ -1554,9 +1554,22 @@ async fn books(
             let param_refs: Vec<&dyn rusqlite::ToSql> =
                 params_vec.iter().map(|p| p.as_ref()).collect();
             let mut stmt = db.prepare(&sql)?;
-            let books = stmt
+            let mut books = stmt
                 .query_map(param_refs.as_slice(), map_book_row)?
                 .collect::<Result<Vec<_>, _>>()?;
+            for book in &mut books {
+                let status = book.reading_status.clone();
+                if let Some(epub) = book.epub.as_mut() {
+                    epub.percentage = audiobook::repair_catalogue_listen_progress(
+                        db,
+                        book.id,
+                        epub.format,
+                        &status,
+                        epub.percentage,
+                        epub.position.as_deref(),
+                    )?;
+                }
+            }
             Ok(Json(books))
         })
         .await

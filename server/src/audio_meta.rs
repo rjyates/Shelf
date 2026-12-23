@@ -102,6 +102,21 @@ pub(crate) fn probe_file(path: &std::path::Path) -> Option<AudioProbe> {
             });
         }
     }
+    let duration_ms = json
+        .pointer("/format/duration")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|secs| (secs * 1000.0).round() as i64)
+        .filter(|ms| *ms > 0);
+    if chapters.is_empty() {
+        if let Some(end_ms) = duration_ms {
+            chapters.push(ChapterMark {
+                title: "Chapter 1".into(),
+                start_ms: 0,
+                end_ms,
+            });
+        }
+    }
     Some(AudioProbe {
         title,
         artist,
@@ -243,7 +258,10 @@ pub(crate) fn enrich_audio_book(
     ) {
         return Ok(());
     }
-    let need_markers = markers.as_ref().map(|s| s.is_empty()).unwrap_or(true);
+    let need_markers = markers
+        .as_deref()
+        .map(|raw| chapters_from_json(raw).is_empty())
+        .unwrap_or(true);
     let need_cover = !has_cover;
     // Filename stems often look like CamelCase dumps or use underscores.
     let need_title = title.contains('_')

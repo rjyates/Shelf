@@ -161,6 +161,128 @@ fn owned_audio_meta(
     })
 }
 
+fn parse_audioms(position: &str) -> Option<u64> {
+    position
+        .strip_prefix("audioms(")?
+        .strip_suffix(')')?
+        .parse()
+        .ok()
+}
+
+/// Listen progress is elapsed time over book duration, matching ABS/Storyteller.
+fn listen_percentage(manifest: &serde_json::Value, asset_id: &str, position_ms: u64) -> f64 {
+    let total = manifest["totalDurationMs"].as_i64().unwrap_or(0);
+    if total <= 0 {
+        return 0.0;
+    }
+    let assets = manifest["assets"].as_array();
+    let elapsed = if assets.map(|rows| rows.len()).unwrap_or(1) <= 1 {
+        position_ms as i64
+    } else {
+        let mut elapsed = 0i64;
+        let mut found = false;
+        if let Some(rows) = assets {
+            for asset in rows {
+                if asset["assetId"] == asset_id {
+                    elapsed = elapsed.saturating_add(position_ms as i64);
+                    found = true;
+                    break;
+                }
+                elapsed = elapsed.saturating_add(asset["durationMs"].as_i64().unwrap_or(0).max(0));
+            }
+        }
+        if found {
+            elapsed
+        } else {
+            position_ms as i64
+        }
+    };
+    (elapsed as f64 / total as f64).clamp(0.0, 1.0)
+}
+
+fn book_duration_ms(db: &Connection, book_id: i64) -> rusqlite::Result<Option<i64>> {
+    let row: Option<(String, Option<String>)> = db
+        .query_row(
+            "SELECT format, chapter_markers FROM epub_files WHERE book_id=?",
+            [book_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((format, markers)) = row else {
+        return Ok(None);
+    };
+    if let Some(raw) = markers.as_deref() {
+        if let Some(end) = audio_meta::chapters_from_json(raw)
+            .into_iter()
+            .map(|mark| mark.end_ms)
+            .max()
+            .filter(|end| *end > 0)
+        {
+            return Ok(Some(end));
+        }
+    }
+    if format == "audiolist" {
+        let content: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT content FROM epub_files WHERE book_id=?",
+                [book_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(content) = content {
+            if let Ok(doc) = crate::audiolist::parse_doc(&content) {
+                if !doc.tracks.is_empty() && doc.tracks.iter().all(|t| t.duration_sec.is_some()) {
+                    let total_sec: u64 = doc.tracks.iter().filter_map(|t| t.duration_sec).sum();
+                    if total_sec > 0 {
+                        return Ok(Some((total_sec as i64).saturating_mul(1000)));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Repair catalogue rows left at 0% by the old track-index formula.
+pub(super) fn repair_catalogue_listen_progress(
+    db: &Connection,
+    book_id: i64,
+    format: &str,
+    reading_status: &str,
+    stored: f64,
+    position: Option<&str>,
+) -> rusqlite::Result<f64> {
+    if !is_playable_audio_format(format)
+        || matches!(format, "audiolist" | "audiozip")
+        || reading_status == "finished"
+        || stored >= 1.0
+    {
+        return Ok(stored);
+    }
+    let Some(position_ms) = position.and_then(parse_audioms) else {
+        return Ok(stored);
+    };
+    let Some(duration_ms) = book_duration_ms(db, book_id)? else {
+        return Ok(stored);
+    };
+    if duration_ms <= 0 {
+        return Ok(stored);
+    }
+    let derived = ((position_ms as f64) / (duration_ms as f64)).clamp(0.0, 1.0);
+    if (derived - stored).abs() < 0.000_001 {
+        return Ok(stored);
+    }
+    db.execute(
+        "UPDATE epub_files SET percentage=? WHERE book_id=?",
+        params![derived, book_id],
+    )?;
+    db.execute(
+        "UPDATE audiobook_playback SET percentage=? WHERE book_id=?",
+        params![derived, book_id],
+    )?;
+    Ok(derived)
+}
+
 fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Value> {
     let OwnedAudio {
         bytes,
@@ -171,29 +293,44 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
         has_cover,
         chapter_markers,
     } = meta;
-    let tracks: Vec<(String, String, u64)> = if format == "audiozip" {
+    let list_doc = if format == "audiolist" {
+        Some(crate::audiolist::parse_doc(bytes)?)
+    } else {
+        None
+    };
+    let tracks: Vec<(String, String, u64, Option<i64>)> = if format == "audiozip" {
         audio_zip_track_names(bytes)?
-    } else if format == "audiolist" {
-        let doc = crate::audiolist::parse_doc(bytes)?;
+            .into_iter()
+            .map(|(name, track_format, size)| (name, track_format, size, None))
+            .collect()
+    } else if let Some(doc) = list_doc.as_ref() {
         doc.tracks
             .iter()
-            .map(|t| (t.file.clone(), t.format.clone(), t.size_bytes))
+            .map(|t| {
+                (
+                    t.file.clone(),
+                    t.format.clone(),
+                    t.size_bytes,
+                    t.duration_sec.map(|sec| (sec as i64).saturating_mul(1000)),
+                )
+            })
             .collect()
     } else {
         vec![(
             format!("{title}.{format}"),
             format.to_string(),
             bytes.len() as u64,
+            None,
         )]
     };
     let mut assets = Vec::new();
-    for (sequence, (_name, track_format, size)) in tracks.iter().enumerate() {
+    for (sequence, (_name, track_format, size, duration_ms)) in tracks.iter().enumerate() {
         assets.push(serde_json::json!({
             "assetId": sequence.to_string(),
             "fileId": book_id,
             "sequence": sequence + 1,
             "format": track_format,
-            "durationMs": null,
+            "durationMs": duration_ms,
             "sizeBytes": size,
             "etag": format!("{digest}:{sequence}"),
         }));
@@ -217,14 +354,12 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
             }));
         }
     } else {
-        let list_titles: Option<Vec<Option<String>>> = if format == "audiolist" {
-            crate::audiolist::parse_doc(bytes)
-                .ok()
-                .map(|d| d.tracks.into_iter().map(|t| t.title).collect())
-        } else {
-            None
-        };
-        for (sequence, (name, _track_format, _size)) in tracks.into_iter().enumerate() {
+        let list_titles: Option<Vec<Option<String>>> = list_doc
+            .as_ref()
+            .map(|d| d.tracks.iter().map(|t| t.title.clone()).collect());
+        let mut cursor_ms = 0i64;
+        for (sequence, (name, _track_format, _size, duration_ms)) in tracks.into_iter().enumerate()
+        {
             let asset_id = sequence.to_string();
             let chapter_title = if format.as_str() == "audiozip" || format.as_str() == "audiolist" {
                 list_titles
@@ -242,13 +377,18 @@ fn build_manifest(book_id: i64, meta: &OwnedAudio) -> ApiResult<serde_json::Valu
             } else {
                 title.clone()
             };
+            let start_ms = cursor_ms;
+            let end_ms = duration_ms.unwrap_or(0).max(0);
+            if end_ms > 0 {
+                cursor_ms = cursor_ms.saturating_add(end_ms);
+            }
             chapters.push(serde_json::json!({
                 "id": format!("ch-{sequence}"),
                 "title": chapter_title,
                 "assetId": asset_id,
                 "sequence": sequence + 1,
-                "startMs": 0,
-                "endMs": 0,
+                "startMs": if format == "audiolist" { start_ms } else { 0 },
+                "endMs": if format == "audiolist" && end_ms > 0 { cursor_ms } else { 0 },
                 "assetOffsetMs": 0,
             }));
         }
@@ -535,9 +675,7 @@ pub(super) async fn put_playback_state(
                     1
                 }
             };
-            let asset_index: usize = body.asset_id.parse().unwrap_or(0);
-            let track_count = assets.len().max(1);
-            let percentage = ((asset_index as f64) / track_count as f64).clamp(0.0, 1.0);
+            let percentage = listen_percentage(&manifest, &body.asset_id, body.position_ms);
             let completed = percentage >= 1.0;
             db.execute(
                 "INSERT INTO audiobook_playback
